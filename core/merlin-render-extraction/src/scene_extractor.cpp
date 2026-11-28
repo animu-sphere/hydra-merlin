@@ -1171,7 +1171,7 @@ public:
         [](std::uint64_t handle, const LightEntry& entry) {
           const auto& light = entry.descriptor;
           return LightRecord{handle, entry.revision, light.type, light.color,
-              light.intensity, light.transform};
+              light.intensity, light.transform, light.spot_cone};
         },
         next->build_counters, initialize);
     next->delta->lights.upserts.insert(

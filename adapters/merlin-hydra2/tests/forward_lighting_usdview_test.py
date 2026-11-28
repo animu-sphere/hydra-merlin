@@ -229,8 +229,8 @@ def _check_point_light(app_controller, stage, pixels):
     settings.domeLightEnabled = False
     settings.enableSceneLights = True
 
-    def sample(name, expected):
-        phase = f"point-light-{name}"
+    def sample(name, expected, kind="point"):
+        phase = f"{kind}-light-{name}"
         event = _render_phase(app_controller, phase)
         image, center = pixels(phase)
         expected_blue = round(255 * expected / (1 + expected))
@@ -263,6 +263,26 @@ def _check_point_light(app_controller, stage, pixels):
     assert sample("restored", 0.4) == near
     settings.enableSceneLights = False
     assert sample("disabled", 0) == baseline
+
+    settings.enableSceneLights = True
+    shaping = UsdLux.ShapingAPI.Apply(light.GetPrim())
+    angle = shaping.CreateShapingConeAngleAttr(20.0)
+    softness = shaping.CreateShapingConeSoftnessAttr(0.0)
+    rotate = UsdGeom.Xformable(light.GetPrim()).AddRotateYOp()
+    rotate.Set(15.0)
+    hard = sample("hard-edge", 0.4, "spot")
+    softness.Set(0.5)
+    soft = sample("soft-edge", 0.2, "spot")
+    assert hard != soft
+    angle.Set(181.0)
+    rotate.Set(180.0)
+    assert sample("invalid-angle", 0.2, "spot") == soft
+    angle.Set(20.0)
+    assert sample("rotated-away", 0, "spot") == baseline
+    rotate.Set(15.0)
+    assert sample("restored", 0.2, "spot") == soft
+    settings.enableSceneLights = False
+    assert sample("disabled", 0, "spot") == baseline
 
 
 def _check_forward_output(app_controller, shader, camera_attr, static, root, ext):

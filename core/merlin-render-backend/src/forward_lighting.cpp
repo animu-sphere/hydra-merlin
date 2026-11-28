@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace merlin::render {
 
@@ -25,42 +26,61 @@ void ValidateLightEnergy(const extraction::LightRecord& light,
   }
 }
 
-ForwardDirectionalLighting PackDirectionalLight(
-    const extraction::LightRecord* selected) {
-  ForwardDirectionalLighting result;
-  if (selected == nullptr) {
-    return result;
-  }
-  ValidateLightEnergy(*selected, "extract Forward directional lighting", "Directional");
+Vec3 AxisTowardLight(const Mat4& transform) {
   // Normalize in double precision so finite float axes at either end of the
   // range do not overflow/underflow when squared.
-  const double x = selected->transform.values[8];
-  const double y = selected->transform.values[9];
-  const double z = selected->transform.values[10];
+  const double x = transform.values[8];
+  const double y = transform.values[9];
+  const double z = transform.values[10];
   const auto length = std::hypot(x, y, z);
   if (std::isfinite(length) && length > 0.0) {
-    result.direction_intensity = {static_cast<float>(x / length),
-        static_cast<float>(y / length), static_cast<float>(z / length),
-        selected->intensity};
-  } else {
-    result.direction_intensity.w = selected->intensity;
+    return {static_cast<float>(x / length), static_cast<float>(y / length),
+        static_cast<float>(z / length)};
   }
-  result.color = selected->color;
-  result.light = selected->light;
-  return result;
+  return {0.0F, 0.0F, 1.0F};
 }
 
-ForwardDirectionalLighting PackPointLight(const extraction::LightRecord& light) {
-  constexpr auto operation = "extract Forward point lighting";
-  ValidateLightEnergy(light, operation, "Point");
+ForwardDirectionalLighting PackDirectionalLight(
+    const extraction::LightRecord* selected) {
+  if (selected == nullptr) {
+    return {};
+  }
+  ValidateLightEnergy(*selected, "extract Forward directional lighting", "Directional");
+  const auto axis = AxisTowardLight(selected->transform);
+  return {{axis.x, axis.y, axis.z, selected->intensity}, selected->color,
+      selected->light};
+}
+
+ForwardDirectionalLighting PackPositionalLight(const extraction::LightRecord& light) {
+  const bool spot = light.type == LightType::Spot;
+  const auto* operation = spot ? "extract Forward spot lighting"
+                               : "extract Forward point lighting";
+  const auto* kind = spot ? "Spot" : "Point";
+  ValidateLightEnergy(light, operation, kind);
   const auto& transform = light.transform.values;
   if (!std::isfinite(transform[12]) || !std::isfinite(transform[13]) ||
       !std::isfinite(transform[14])) {
     throw RendererError(RendererErrorCode::InvalidRequest, operation,
-        "Point light " + std::to_string(light.light) + " requires a finite position.");
+        std::string(kind) + " light " + std::to_string(light.light) +
+            " requires a finite position.");
   }
   return {{transform[12], transform[13], transform[14], light.intensity},
       light.color, light.light};
+}
+
+Vec4 PackSpotCone(const extraction::LightRecord& light, float& inner_angle) {
+  const auto cone = light.spot_cone;
+  if (!std::isfinite(cone.angle_degrees) || cone.angle_degrees < 0.0F ||
+      cone.angle_degrees > 180.0F || !std::isfinite(cone.softness)) {
+    throw RendererError(RendererErrorCode::InvalidRequest,
+        "extract Forward spot lighting",
+        "Spot light " + std::to_string(light.light) +
+            " requires a cone angle in [0, 180] and finite softness.");
+  }
+  const auto axis = AxisTowardLight(light.transform);
+  const float outer_angle = cone.angle_degrees * (std::numbers::pi_v<float> / 180.0F);
+  inner_angle = outer_angle * (1.0F - std::clamp(cone.softness, 0.0F, 1.0F));
+  return {axis.x, axis.y, axis.z, outer_angle};
 }
 
 // Invert the frame transform once when positions must be reconstructed in
@@ -68,8 +88,8 @@ ForwardDirectionalLighting PackPointLight(const extraction::LightRecord& light) 
 Mat4 InvertViewProjection(const Mat4& matrix) {
   const auto invalid = [] {
     return RendererError(RendererErrorCode::InvalidRequest,
-        "prepare Forward point lighting",
-        "Point lighting requires an invertible view-projection with a finite float inverse.");
+        "prepare Forward positional lighting",
+        "Point and spot lighting require an invertible view-projection with a finite float inverse.");
   };
   std::array<std::array<double, 8>, 4> rows{};
   for (std::size_t row = 0; row < 4; ++row) {
@@ -178,20 +198,27 @@ ForwardLighting PrepareForwardLighting(const extraction::FrameSnapshot& snapshot
 
   std::vector<const extraction::LightRecord*> lights;
   for (const auto& light : snapshot.lights) {
-    if (light.type == LightType::Directional || light.type == LightType::Point) {
+    if (light.type == LightType::Directional || light.type == LightType::Point ||
+        light.type == LightType::Spot) {
       lights.push_back(&light);
     }
   }
-  const auto count = std::min(lights.size(), kForwardAdditionalLightCount + 1);
+  const auto count = std::min(lights.size(), kForwardDirectLightCount);
   std::partial_sort(lights.begin(), lights.begin() + count, lights.end(),
       [](const auto* a, const auto* b) { return a->light < b->light; });
   result.primary.direction_intensity.w = 0.0F;
-  unsigned point_mask = 0;
+  unsigned positional_mask = 0;
   for (std::size_t i = 0; i < count; ++i) {
-    const bool point = lights[i]->type == LightType::Point;
-    const auto light = point ? PackPointLight(*lights[i]) : PackDirectionalLight(lights[i]);
-    if (point) {
-      point_mask |= 1U << i;
+    const auto* source = lights[i];
+    const bool positional = source->type != LightType::Directional;
+    const auto light = positional ? PackPositionalLight(*source) : PackDirectionalLight(source);
+    if (positional) {
+      positional_mask |= 1U << i;
+      if (source->type == LightType::Spot) {
+        result.spot_light_cones[i] = PackSpotCone(*source, result.spot_light_inner_angles[i]);
+      } else {
+        result.spot_light_cones[i].w = -1.0F;
+      }
     }
     if (i == 0) {
       result.primary = light;
@@ -202,8 +229,9 @@ ForwardLighting PrepareForwardLighting(const extraction::FrameSnapshot& snapshot
     }
   }
   result.policy = {settings.dome ? 1.0F : 0.0F, 1.0F,
-      count > 0 ? static_cast<float>(count - 1) : 0.0F, static_cast<float>(point_mask)};
-  if (point_mask != 0) {
+      count > 0 ? static_cast<float>(count - 1) : 0.0F,
+      static_cast<float>(positional_mask)};
+  if (positional_mask != 0) {
     result.clip_to_world = InvertViewProjection(view_projection);
   }
   if (settings.dome) {

@@ -70,6 +70,8 @@ void DrawPolicies() {
     merlin::Vec4 specular_factors;
     merlin::Vec4 transmission_factors;
     merlin::Mat4 clip_to_world;
+    std::array<merlin::Vec4, merlin::render::kForwardDirectLightCount> spot_light_cones;
+    std::array<float, merlin::render::kForwardDirectLightCount> spot_light_inner_angles;
   };
   merlin::extraction::MaterialRecord material;
   material.parameters.base_color = {0.1F, 0.2F, 0.3F, 0.4F};
@@ -140,7 +142,7 @@ void ExplicitPointLights() {
   merlin::RenderWorld world;
   merlin::extraction::SceneExtractor extractor;
   merlin::LightDescriptor light;
-  light.type = merlin::LightType::Spot;
+  light.type = merlin::LightType::Dome;
   const auto ignored = world.CreateLight(light);
   light.type = merlin::LightType::Point;
   light.transform.values[12] = 3.0F;
@@ -163,6 +165,7 @@ void ExplicitPointLights() {
   assert(prepared.primary.direction_intensity.z == 2.0F);
   assert(prepared.additional_directions[0].z == 1.0F);
   assert(prepared.policy.z == 7.0F && prepared.policy.w == 253.0F);
+  assert(prepared.spot_light_cones[0].w == -1.0F);
   const auto view_projection = MultiplyForwardMatrices(snapshot.projection, snapshot.view);
   const auto identity = MultiplyForwardMatrices(prepared.clip_to_world, view_projection);
   assert(identity.values == merlin::Mat4{}.values);
@@ -186,12 +189,58 @@ void ExplicitPointLights() {
   assert(rejected);
 }
 
+void ExplicitSpotLights() {
+  using namespace merlin::render;
+  merlin::RenderWorld world;
+  merlin::extraction::SceneExtractor extractor;
+  world.CreateLight({});
+  merlin::LightDescriptor spot;
+  spot.type = merlin::LightType::Spot;
+  spot.transform.values[8] = 3.0F;
+  spot.transform.values[9] = 4.0F;
+  spot.transform.values[10] = 0.0F;
+  spot.transform.values[14] = 2.0F;
+  spot.spot_cone = {60.0F, 0.5F};
+  const auto handle = world.CreateLight(spot);
+  extractor.Apply(world, world.Commit());
+  const auto retained = extractor.snapshot();
+  ForwardLightingSettings settings;
+  settings.explicit_lights = true;
+  const auto prepared = PrepareForwardLighting(*retained, {}, settings);
+  assert(prepared.policy.z == 1.0F && prepared.policy.w == 2.0F);
+  assert(prepared.additional_directions[0].z == 2.0F);
+  assert(prepared.spot_light_cones[1].x == 0.6F);
+  assert(prepared.spot_light_cones[1].y == 0.8F);
+  assert(std::abs(prepared.spot_light_cones[1].w - 1.04719755F) < 1e-6F);
+  assert(prepared.spot_light_inner_angles[1] == prepared.spot_light_cones[1].w * 0.5F);
+
+  spot.spot_cone.softness = 2.0F;
+  world.UpdateLight(handle, spot, merlin::ChangeAspect::LightParameters);
+  extractor.Apply(world, world.Commit());
+  assert(PrepareForwardLighting(*extractor.snapshot(), {}, settings)
+             .spot_light_inner_angles[1] == 0.0F);
+  assert(retained->lights[1].spot_cone.softness == 0.5F);
+
+  spot.spot_cone.angle_degrees = 181.0F;
+  world.UpdateLight(handle, spot, merlin::ChangeAspect::LightParameters);
+  extractor.Apply(world, world.Commit());
+  bool rejected = false;
+  try {
+    (void)PrepareForwardLighting(*extractor.snapshot(), {}, settings);
+  } catch (const RendererError& error) {
+    rejected = error.code() == RendererErrorCode::InvalidRequest &&
+               error.operation() == "extract Forward spot lighting";
+  }
+  assert(rejected);
+}
+
 } // namespace
 
 int main() {
   DrawPolicies();
   ViewDirections();
   ExplicitPointLights();
+  ExplicitSpotLights();
   using merlin::render::ExtractForwardDirectionalLighting;
   merlin::RenderWorld world;
   merlin::extraction::SceneExtractor extractor;

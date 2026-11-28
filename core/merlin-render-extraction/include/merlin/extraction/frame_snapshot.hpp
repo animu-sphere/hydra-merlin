@@ -191,6 +191,7 @@ struct LightRecord {
   Vec3 color{1.0F, 1.0F, 1.0F};
   float intensity{1.0F};
   Mat4 transform;
+  SpotLightCone spot_cone;
 };
 
 // Incremental resource changes between two snapshots from the same

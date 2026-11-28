@@ -93,6 +93,9 @@ The lighting gate also exercises all eight combinations of usdview's Scene
 Lights, Default Camera Light, and Default Dome Light using a red authored
 distant light. It checks the Stinson Beach background and verifies that
 `domeLightCameraVisibility` leaves the dome contribution on surfaces intact.
+The same gate edits a point-mode `SphereLight` through point and spot phases.
+It checks cone softness against the expected center intensity and requires
+exact image recovery after a rejected cone edit or a restored orientation.
 
 ### External scene
 

@@ -168,6 +168,8 @@ int main(int argc, char** argv) try {
     throw std::runtime_error("removing direct lights did not restore the unlit image");
   }
   std::cout << mode << ": point-light distance, motion and mixed direct lights passed\n";
+  merlin::tests::VerifyForwardSpotLights(world, render_lights, material.parameters.base_color);
+  std::cout << mode << ": spot-light angular falloff, rotation and mixed direct lights passed\n";
 
   merlin::tests::VerifyForwardEmission(render, [&](merlin::Vec3 emission) {
     material.parameters.emissive_radiance = emission;

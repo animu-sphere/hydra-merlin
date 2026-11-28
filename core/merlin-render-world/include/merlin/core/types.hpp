@@ -453,18 +453,26 @@ enum class LightType { Directional,
   Spot,
   Dome };
 
+struct SpotLightCone {
+  // Outer half-angle off the emission axis. Softness is the fraction of
+  // that angle over which intensity falls to zero.
+  float angle_degrees{90.0F};
+  float softness{};
+};
+
 struct LightDescriptor {
   std::string label;
   LightType type{LightType::Directional};
   Vec3 color{1.0F, 1.0F, 1.0F};
   // Directional intensity is the face-on unit-albedo Lambert response, before
   // the renderer's lighting/output policy. Hosts convert source radiance units.
-  // Point intensity is the same response at a distance of one scene unit.
+  // Point and spot intensity use the same response at one scene unit, on-axis.
   float intensity{1.0F};
   // Directional lights emit along transformed local -Z; shading uses the
   // opposite transformed +Z vector toward the source.
-  // Point lights use the world translation.
+  // Point and spot lights use the world translation. Spots emit along -Z.
   Mat4 transform;
+  SpotLightCone spot_cone;
 };
 
 struct RenderSettingsDescriptor {

@@ -53,7 +53,7 @@ struct MaterialConstants
     // x/y: normal texture and sampler indices in the bindless or argument
     // tables of paths that bind them by index; zw: reserved.
     uint4 normal_map_resource;
-    // SH weight, primary weight, additional count, point-light bit mask.
+    // SH weight, primary weight, additional count, positional light bit mask.
     float4 light_policy;
     float4 additional_light_directions[7];
     float4 additional_light_colors[7];
@@ -67,6 +67,8 @@ struct MaterialConstants
     float4 specular_factors; // RGB tint times weight, w dielectric F0
     float4 transmission_factors; // scene-linear RGB tint, w transmission weight
     float4x4 clip_to_world;
+    float4 spot_light_cones[8]; // axis toward the source, outer radians (-1 for point)
+    float4 spot_light_inner_angles[2]; // inner radians, packed four per vector
 };
 
 static const float kSurfaceDebugGeometricNormal = 1.0f;
@@ -496,15 +498,25 @@ float ForwardOpacity(float3 linear_rgb)
 }
 
 [ForceInline]
-float4 ResolveForwardPointLight(float4 light, float3 world_position)
+float4 ResolveForwardPositionalLight(float4 light, float3 world_position,
+    float4 cone, float inner_angle)
 {
     float3 to_light = light.xyz - world_position;
     float distance_squared = dot(to_light, to_light);
     if (distance_squared <= 0.0f || !isfinite(distance_squared))
         return float4(0.0f, 0.0f, 1.0f, 0.0f);
+    float3 direction = to_light * rsqrt(distance_squared);
+    float intensity = light.w;
+    if (cone.w >= 0.0f)
+    {
+        float angle = atan2(length(cross(direction, cone.xyz)), dot(direction, cone.xyz));
+        float attenuation = inner_angle < cone.w
+            ? 1.0f - smoothstep(inner_angle, cone.w, angle)
+            : float(angle <= cone.w);
+        intensity *= attenuation;
+    }
     // Bound the inverse-square singularity within 0.001 scene units.
-    return float4(to_light * rsqrt(distance_squared),
-        light.w / max(distance_squared, 1.0e-6f));
+    return float4(direction, intensity / max(distance_squared, 1.0e-6f));
 }
 
 [ForceInline]
@@ -547,10 +559,11 @@ float4 ShadeForwardSurface(
                 (0.5462742153f * (x * x - y * y));
         light_scale =
             material.light_policy.x * max(light_scale, float3(0.0f, 0.0f, 0.0f));
-        uint points = uint(material.light_policy.w);
+        uint positional_lights = uint(material.light_policy.w);
         float4 primary = material.light_direction_intensity;
-        if ((points & 1u) != 0u)
-            primary = ResolveForwardPointLight(primary, surface.world_position);
+        if ((positional_lights & 1u) != 0u)
+            primary = ResolveForwardPositionalLight(primary, surface.world_position,
+                material.spot_light_cones[0], material.spot_light_inner_angles[0].x);
         else
             primary.xyz = normalize(primary.xyz);
         light_scale += material.light_color_alpha_cutoff.rgb *
@@ -567,8 +580,11 @@ float4 ShadeForwardSurface(
         for (uint i = 0; i < uint(material.light_policy.z); ++i)
         {
             float4 light = material.additional_light_directions[i];
-            if ((points & (2u << i)) != 0u)
-                light = ResolveForwardPointLight(light, surface.world_position);
+            uint slot = i + 1u;
+            if ((positional_lights & (1u << slot)) != 0u)
+                light = ResolveForwardPositionalLight(light, surface.world_position,
+                    material.spot_light_cones[slot],
+                    material.spot_light_inner_angles[slot / 4u][slot % 4u]);
             float3 color = material.additional_light_colors[i].rgb;
             light_scale += color *
                 (max(dot(normal, light.xyz), 0.0f) * light.w);

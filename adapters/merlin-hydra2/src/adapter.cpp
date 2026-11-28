@@ -3878,25 +3878,27 @@ public:
     }
     merlin::ChangeAspect aspects = merlin::ChangeAspect::None;
     auto requested = descriptor_;
-    const bool point = requested.type == merlin::LightType::Point;
+    const bool sphere = requested.type != merlin::LightType::Directional;
+    const bool full_sync = !applied_ || retry_sync_;
     const auto reject = [&](const char* message) {
       ReportHydraDiagnostic("hydra.light.invalid-parameters", GetId(), message,
           merlin::DiagnosticDisposition::Rejected,
           applied_ ? "keep-previous-light" : "omit-invalid-light");
+      retry_sync_ = true;
       *dirty_bits = HdLight::Clean;
     };
-    if ((*dirty_bits & HdLight::DirtyTransform) != 0 || !applied_) {
+    if ((*dirty_bits & HdLight::DirtyTransform) != 0 || full_sync) {
       requested.transform = ToMerlinMatrix(delegate->GetTransform(GetId()));
       const auto& matrix = requested.transform.values;
-      if (point && (!std::isfinite(matrix[12]) || !std::isfinite(matrix[13]) ||
-                       !std::isfinite(matrix[14]))) {
-        reject("Point light requires a finite world position");
+      if (sphere && (!std::isfinite(matrix[12]) || !std::isfinite(matrix[13]) ||
+                        !std::isfinite(matrix[14]))) {
+        reject("Point and spot lights require a finite world position");
         return;
       }
       aspects |= merlin::ChangeAspect::Transform;
     }
-    if ((*dirty_bits & HdLight::DirtyParams) != 0 || !applied_) {
-      if (point) {
+    if ((*dirty_bits & HdLight::DirtyParams) != 0 || full_sync) {
+      if (sphere) {
         static const TfToken treat_as_point("treatAsPoint");
         const auto mode = delegate->GetLightParamValue(GetId(), treat_as_point);
         if (!mode.IsEmpty() && !mode.IsHolding<bool>()) {
@@ -3914,6 +3916,30 @@ public:
           *dirty_bits = HdLight::Clean;
           return;
         }
+        const auto angle = delegate->GetLightParamValue(GetId(), HdLightTokens->shapingConeAngle);
+        const auto softness =
+            delegate->GetLightParamValue(GetId(), HdLightTokens->shapingConeSoftness);
+        merlin::SpotLightCone cone;
+        if ((!angle.IsEmpty() && !ReadScalar(angle, cone.angle_degrees)) ||
+            (!softness.IsEmpty() && !ReadScalar(softness, cone.softness)) ||
+            !std::isfinite(cone.angle_degrees) || cone.angle_degrees < 0.0F ||
+            cone.angle_degrees > 180.0F || !std::isfinite(cone.softness)) {
+          reject("Spot light requires a cone angle in [0, 180] and finite softness");
+          return;
+        }
+        requested.type = angle.IsEmpty() && softness.IsEmpty() ? merlin::LightType::Point
+                                                               : merlin::LightType::Spot;
+        requested.spot_cone = cone;
+        const auto focus = delegate->GetLightParamValue(GetId(), HdLightTokens->shapingFocus);
+        const auto ies = delegate->GetLightParamValue(GetId(), HdLightTokens->shapingIesFile);
+        float focus_value{};
+        if ((!focus.IsEmpty() && (!ReadScalar(focus, focus_value) || focus_value != 0.0F)) ||
+            (!ies.IsEmpty() && (!ies.IsHolding<SdfAssetPath>() ||
+                                   !ies.UncheckedGet<SdfAssetPath>().GetAssetPath().empty()))) {
+          ReportHydraDiagnostic("hydra.light.unsupported-shaping", GetId(),
+              "Forward point and spot illumination omit focus and IES shaping",
+              merlin::DiagnosticDisposition::Fallback, "omit-focus-and-ies");
+        }
       }
       merlin::Vec4 color{1.0F, 1.0F, 1.0F, 1.0F};
       const auto color_value =
@@ -3927,7 +3953,7 @@ public:
       valid &= read_scalar(HdLightTokens->intensity, energy.intensity);
       valid &= read_scalar(HdLightTokens->exposure, energy.exposure);
       valid &= read_scalar(HdLightTokens->diffuse, energy.diffuse);
-      if (point) {
+      if (sphere) {
         // A zero-size source shares the size-factor-1 Lambert conversion.
         energy.angle_degrees = 0.0F;
       } else {
@@ -3949,11 +3975,12 @@ public:
       const auto response =
           merlin::hydra::detail::NormalizeDistantLightEnergy(energy);
       if (!valid || !response) {
-        reject(point ? "Point light requires finite nonnegative color/intensity/diffuse, "
-                           "finite exposure, bool normalize and a representable diffuse response"
-                     : "Distant light requires finite nonnegative color/intensity/diffuse, "
-                           "finite exposure, angle in [0, 180], bool normalize and a "
-                           "representable diffuse response");
+        reject(sphere ? "Point and spot lights require finite nonnegative "
+                            "color/intensity/diffuse, finite exposure, bool normalize and a "
+                            "representable diffuse response"
+                      : "Distant light requires finite nonnegative color/intensity/diffuse, "
+                            "finite exposure, angle in [0, 180], bool normalize and a "
+                            "representable diffuse response");
         return;
       }
       requested.color = {color.x, color.y, color.z};
@@ -3963,6 +3990,7 @@ public:
     descriptor_ = std::move(requested);
     bridge_->SyncLight(GetId(), descriptor_, aspects);
     applied_ = true;
+    retry_sync_ = false;
     *dirty_bits = HdLight::Clean;
   }
 
@@ -3974,6 +4002,7 @@ private:
   std::shared_ptr<SceneBridge> bridge_;
   merlin::LightDescriptor descriptor_;
   bool applied_{};
+  bool retry_sync_{};
 };
 
 class HdMerlinDomeLight final : public HdLight {

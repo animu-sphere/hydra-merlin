@@ -1,11 +1,12 @@
 #pragma once
 
-#include <merlin/core/types.hpp>
+#include <merlin/core/render_world.hpp>
 #include <merlin/render/output_transform.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 
 namespace merlin::tests {
@@ -15,6 +16,72 @@ const auto& ForwardCounters(const auto& frame) {
     return frame.telemetry;
   else
     return frame.counters;
+}
+
+// Render a 64x64 linear patch on Z=0.5 with explicit lighting and no dome.
+template <typename Render>
+void VerifyForwardSpotLights(RenderWorld& world, Render render, Vec4 albedo) {
+  const auto unlit = render();
+  LightDescriptor spot;
+  spot.type = LightType::Spot;
+  spot.color = {1, 0, 0};
+  spot.transform.values[14] = 1.5F;
+  spot.spot_cone = {20, 0};
+  auto handle = world.CreateLight(spot);
+  const auto check = [&](double softness) {
+    auto frame = render();
+    const auto& counters = ForwardCounters(frame);
+    if (counters.upload_bytes != counters.gpu_scene_upload_bytes ||
+        counters.pipeline_creation_count != 0 ||
+        frame.depth.pixels != unlit.depth.pixels ||
+        frame.prim_id.pixels != unlit.prim_id.pixels ||
+        frame.instance_id.pixels != unlit.instance_id.pixels) {
+      throw std::runtime_error("spot-light edits changed resources, depth or IDs");
+    }
+    for (const auto x : {16, 24, 32, 47}) {
+      const double x_world = (2.0 * x + 1) / 64 - 1;
+      const double offset = std::hypot(x_world, 1.0 / 64);
+      const double angle = std::atan(offset) * 180 / std::numbers::pi;
+      const double inner = 20 * (1 - softness);
+      const double t = softness == 0 ? double(angle > 20)
+          : std::clamp((angle - inner) / (20 - inner), 0.0, 1.0);
+      const double attenuation = 1 - t * t * (3 - 2 * t);
+      const double response = attenuation / std::pow(1 + offset * offset, 1.5);
+      const auto pixel = 32 * frame.color.row_pitch_bytes + x * 4;
+      const auto expected = std::lround(255 * std::min(albedo.x * response, 1.0));
+      if (std::abs(int(frame.color.pixels[pixel]) - expected) > 1 ||
+          frame.color.pixels[pixel + 1] != 0 || frame.color.pixels[pixel + 2] != 0 ||
+          frame.color.pixels[pixel + 3] != unlit.color.pixels[pixel + 3]) {
+        throw std::runtime_error("spot-light response disagrees with the angular falloff oracle");
+      }
+    }
+    return frame.color.pixels;
+  };
+  (void)check(0);
+  spot.spot_cone.softness = 0.5F;
+  world.UpdateLight(handle, spot, ChangeAspect::LightParameters);
+  const auto soft = check(0.5);
+
+  LightDescriptor dark;
+  dark.intensity = 0.0F;
+  std::array<LightHandle, 4> fills;
+  for (auto& fill : fills)
+    fill = world.CreateLight(dark);
+  world.Remove(handle);
+  handle = world.CreateLight(spot);
+  if (handle.value() <= std::ranges::max(fills, {}, &LightHandle::value).value() ||
+      check(0.5) != soft) {
+    throw std::runtime_error("spot light changed in the fifth direct-light slot");
+  }
+  spot.transform.values[0] = spot.transform.values[10] = -1.0F;
+  world.UpdateLight(handle, spot, ChangeAspect::Transform);
+  if (render().color.pixels != unlit.color.pixels)
+    throw std::runtime_error("a spot light facing away still contributed energy");
+  world.Remove(handle);
+  for (const auto fill : fills)
+    world.Remove(fill);
+  if (render().color.pixels != unlit.color.pixels)
+    throw std::runtime_error("removing direct lights did not restore the unlit image");
 }
 
 // Shared native image gate, with an independent double-precision oracle.
