@@ -163,11 +163,12 @@ they are not implied to work by the availability of the surrounding adapter.
 ### Forward lighting and output
 
 - The native diagnostic profile uses one unshadowed directional source and
-  the packaged diffuse SH environment. Hydra uses up to eight unshadowed
-  directional sources in stable handle order and one Radiance HDR dome in
-  scene-path order. Point and spot lighting, shadows, and
-  multiple-dome lighting remain unsupported. Extended emitters are evaluated
-  at their center direction.
+  the packaged diffuse SH environment. Explicit Forward uses up to eight
+  unshadowed directional and point sources in stable handle order. Hydra
+  accepts point-mode `SphereLight` and selects one Radiance HDR dome in
+  scene-path order. Area and spot lighting, shadows, and multiple-dome
+  lighting remain unsupported. See the
+  [direct light contract](../design/forward-lighting.md#explicit-direct-lights).
 - Lit Forward exposes EV in `[-32, 32]` and None/Reinhard, with default 0 EV
   and Reinhard. Output evidence is from RTX A5000 Vulkan and Apple M3 Metal
   analytic fixtures and host center/image comparisons; representative-scene

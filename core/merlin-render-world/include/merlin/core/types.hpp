@@ -459,9 +459,11 @@ struct LightDescriptor {
   Vec3 color{1.0F, 1.0F, 1.0F};
   // Directional intensity is the face-on unit-albedo Lambert response, before
   // the renderer's lighting/output policy. Hosts convert source radiance units.
+  // Point intensity is the same response at a distance of one scene unit.
   float intensity{1.0F};
   // Directional lights emit along transformed local -Z; shading uses the
   // opposite transformed +Z vector toward the source.
+  // Point lights use the world translation.
   Mat4 transform;
 };
 

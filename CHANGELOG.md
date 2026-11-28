@@ -10,6 +10,9 @@ after its public API and release process are established.
 
 ### Added
 
+- Explicit Forward lighting supports unshadowed point lights alongside distant
+  lights. Hydra reads USD `SphereLight` with `treatAsPoint` enabled and applies
+  inverse-square falloff from the authored world position.
 - Forward MaterialX Standard Surface metals reflect the selected HDR dome on
   Vulkan and Metal. Specular roughness controls reflection blur, and hiding the
   dome backdrop retains its illumination.
@@ -41,10 +44,10 @@ after its public API and release process are established.
 
 ### Changed
 
-- Backend contract 16, shader ABI 24 and GPU Scene ABI 8 carry the Forward
+- Backend contract 17, shader ABI 25 and GPU Scene ABI 8 carry the Forward
   dielectric transmission parameters, specular factors, and emissive and
-  opacity texture bindings. Shader ABI 24 adds Vulkan opaque scene color and
-  depth bindings.
+  opacity texture bindings. The Forward shader ABI adds Vulkan opaque scene
+  color and depth bindings and a clip-to-world matrix for point lighting.
   Rebuild SDK consumers and shader artifacts.
 
 ### Fixed

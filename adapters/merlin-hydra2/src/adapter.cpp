@@ -3853,15 +3853,16 @@ private:
   std::shared_ptr<SceneBridge> bridge_;
 };
 
-class HdMerlinDistantLight final : public HdLight {
+class HdMerlinDirectLight final : public HdLight {
 public:
-  HdMerlinDistantLight(const SdfPath& id, std::shared_ptr<SceneBridge> bridge)
+  HdMerlinDirectLight(const SdfPath& id, std::shared_ptr<SceneBridge> bridge,
+      merlin::LightType type)
       : HdLight(id), bridge_(std::move(bridge)) {
     descriptor_.label = id.GetString();
-    descriptor_.type = merlin::LightType::Directional;
+    descriptor_.type = type;
   }
 
-  ~HdMerlinDistantLight() override {
+  ~HdMerlinDirectLight() override {
     bridge_->RemoveLight(GetId());
   }
 
@@ -3871,16 +3872,49 @@ public:
     g_hydra_telemetry.light_sync_count.fetch_add(1,
         std::memory_order_relaxed);
     (void)render_param;
-    if (*dirty_bits == HdLight::Clean) {
+    if (*dirty_bits == HdLight::Clean || GetId().IsEmpty()) {
+      *dirty_bits = HdLight::Clean;
       return;
     }
     merlin::ChangeAspect aspects = merlin::ChangeAspect::None;
     auto requested = descriptor_;
-    if ((*dirty_bits & HdLight::DirtyTransform) != 0) {
+    const bool point = requested.type == merlin::LightType::Point;
+    const auto reject = [&](const char* message) {
+      ReportHydraDiagnostic("hydra.light.invalid-parameters", GetId(), message,
+          merlin::DiagnosticDisposition::Rejected,
+          applied_ ? "keep-previous-light" : "omit-invalid-light");
+      *dirty_bits = HdLight::Clean;
+    };
+    if ((*dirty_bits & HdLight::DirtyTransform) != 0 || !applied_) {
       requested.transform = ToMerlinMatrix(delegate->GetTransform(GetId()));
+      const auto& matrix = requested.transform.values;
+      if (point && (!std::isfinite(matrix[12]) || !std::isfinite(matrix[13]) ||
+                       !std::isfinite(matrix[14]))) {
+        reject("Point light requires a finite world position");
+        return;
+      }
       aspects |= merlin::ChangeAspect::Transform;
     }
     if ((*dirty_bits & HdLight::DirtyParams) != 0 || !applied_) {
+      if (point) {
+        static const TfToken treat_as_point("treatAsPoint");
+        const auto mode = delegate->GetLightParamValue(GetId(), treat_as_point);
+        if (!mode.IsEmpty() && !mode.IsHolding<bool>()) {
+          reject("Sphere light treatAsPoint must be a bool");
+          return;
+        }
+        if (mode.IsEmpty() || !mode.UncheckedGet<bool>()) {
+          ReportHydraDiagnostic("hydra.light.unsupported-sphere", GetId(),
+              "Forward sphere lights require treatAsPoint for point illumination",
+              merlin::DiagnosticDisposition::Fallback, "omit-area-light");
+          if (applied_) {
+            bridge_->RemoveLight(GetId());
+            applied_ = false;
+          }
+          *dirty_bits = HdLight::Clean;
+          return;
+        }
+      }
       merlin::Vec4 color{1.0F, 1.0F, 1.0F, 1.0F};
       const auto color_value =
           delegate->GetLightParamValue(GetId(), HdLightTokens->color);
@@ -3892,8 +3926,13 @@ public:
       };
       valid &= read_scalar(HdLightTokens->intensity, energy.intensity);
       valid &= read_scalar(HdLightTokens->exposure, energy.exposure);
-      valid &= read_scalar(HdLightTokens->angle, energy.angle_degrees);
       valid &= read_scalar(HdLightTokens->diffuse, energy.diffuse);
+      if (point) {
+        // A zero-size source shares the size-factor-1 Lambert conversion.
+        energy.angle_degrees = 0.0F;
+      } else {
+        valid &= read_scalar(HdLightTokens->angle, energy.angle_degrees);
+      }
       const auto normalize =
           delegate->GetLightParamValue(GetId(), HdLightTokens->normalize);
       if (!normalize.IsEmpty()) {
@@ -3910,13 +3949,11 @@ public:
       const auto response =
           merlin::hydra::detail::NormalizeDistantLightEnergy(energy);
       if (!valid || !response) {
-        ReportHydraDiagnostic("hydra.light.invalid-parameters", GetId(),
-            "Distant light requires finite nonnegative color/intensity/diffuse, "
-            "finite exposure, angle in [0, 180], bool normalize and a "
-            "representable diffuse response",
-            merlin::DiagnosticDisposition::Rejected,
-            applied_ ? "keep-previous-light" : "omit-invalid-light");
-        *dirty_bits = HdLight::Clean;
+        reject(point ? "Point light requires finite nonnegative color/intensity/diffuse, "
+                           "finite exposure, bool normalize and a representable diffuse response"
+                     : "Distant light requires finite nonnegative color/intensity/diffuse, "
+                           "finite exposure, angle in [0, 180], bool normalize and a "
+                           "representable diffuse response");
         return;
       }
       requested.color = {color.x, color.y, color.z};
@@ -6248,7 +6285,8 @@ TfTokenVector HdMerlinRenderDelegate::GetMaterialRenderContexts() const {
 const TfTokenVector& HdMerlinRenderDelegate::GetSupportedSprimTypes() const {
   static const TfTokenVector types{HdPrimTypeTokens->camera,
       HdPrimTypeTokens->material,
-      HdPrimTypeTokens->distantLight, HdPrimTypeTokens->domeLight};
+      HdPrimTypeTokens->distantLight, HdPrimTypeTokens->sphereLight,
+      HdPrimTypeTokens->domeLight};
   return types;
 }
 
@@ -6301,7 +6339,10 @@ HdSprim* HdMerlinRenderDelegate::CreateSprim(const TfToken& type_id,
     return new HdMerlinMaterial(sprim_id, impl_->bridge);
   }
   if (type_id == HdPrimTypeTokens->distantLight) {
-    return new HdMerlinDistantLight(sprim_id, impl_->bridge);
+    return new HdMerlinDirectLight(sprim_id, impl_->bridge, merlin::LightType::Directional);
+  }
+  if (type_id == HdPrimTypeTokens->sphereLight) {
+    return new HdMerlinDirectLight(sprim_id, impl_->bridge, merlin::LightType::Point);
   }
   if (type_id == HdPrimTypeTokens->domeLight) {
     return new HdMerlinDomeLight(sprim_id, impl_->bridge);
@@ -6319,8 +6360,11 @@ HdSprim* HdMerlinRenderDelegate::CreateFallbackSprim(const TfToken& type_id) {
         impl_->bridge);
   }
   if (type_id == HdPrimTypeTokens->distantLight) {
-    return new HdMerlinDistantLight(SdfPath("/__merlinFallbackLight"),
-        impl_->bridge);
+    return new HdMerlinDirectLight(SdfPath("/__merlinFallbackLight"),
+        impl_->bridge, merlin::LightType::Directional);
+  }
+  if (type_id == HdPrimTypeTokens->sphereLight) {
+    return new HdMerlinDirectLight(SdfPath(), impl_->bridge, merlin::LightType::Point);
   }
   if (type_id == HdPrimTypeTokens->domeLight) {
     return new HdMerlinDomeLight(SdfPath(), impl_->bridge);

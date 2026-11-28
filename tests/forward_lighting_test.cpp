@@ -69,6 +69,7 @@ void DrawPolicies() {
     merlin::Vec4 emissive_radiance;
     merlin::Vec4 specular_factors;
     merlin::Vec4 transmission_factors;
+    merlin::Mat4 clip_to_world;
   };
   merlin::extraction::MaterialRecord material;
   material.parameters.base_color = {0.1F, 0.2F, 0.3F, 0.4F};
@@ -134,11 +135,62 @@ void ViewDirections() {
   assert(rays[0].x == 0 && rays[1].y == 0 && rays[2].z > 0);
 }
 
+void ExplicitPointLights() {
+  using namespace merlin::render;
+  merlin::RenderWorld world;
+  merlin::extraction::SceneExtractor extractor;
+  merlin::LightDescriptor light;
+  light.type = merlin::LightType::Spot;
+  const auto ignored = world.CreateLight(light);
+  light.type = merlin::LightType::Point;
+  light.transform.values[12] = 3.0F;
+  light.transform.values[14] = 2.0F;
+  const auto point = world.CreateLight(light);
+  const auto directional = world.CreateLight({});
+  for (std::size_t i = 0; i < kForwardAdditionalLightCount; ++i) {
+    world.CreateLight(light);
+  }
+  extractor.Apply(world, world.Commit());
+  auto snapshot = *extractor.snapshot();
+  snapshot.view.values[12] = -5.0F;
+  snapshot.projection.values = {2, 0, 0, 0, 0, -3, 0, 0,
+      0, 0, -1, -1, 0, 0, -0.25F, 0};
+  const ForwardLightingSettings explicit_lights{true};
+  const auto prepared = PrepareForwardLighting(snapshot, {}, explicit_lights);
+  assert(prepared.primary.light == point.value());
+  assert(prepared.primary.direction_intensity.x == 3.0F);
+  assert(prepared.primary.direction_intensity.z == 2.0F);
+  assert(prepared.additional_directions[0].z == 1.0F);
+  assert(prepared.policy.z == 7.0F && prepared.policy.w == 253.0F);
+  const auto view_projection = MultiplyForwardMatrices(snapshot.projection, snapshot.view);
+  const auto identity = MultiplyForwardMatrices(prepared.clip_to_world, view_projection);
+  assert(identity.values == merlin::Mat4{}.values);
+  assert(PrepareForwardLighting(snapshot, {}, {}).primary.light == directional.value());
+
+  world.Remove(ignored);
+  extractor.Apply(world, world.Commit());
+  const auto compacted = PrepareForwardLighting(*extractor.snapshot(), {}, explicit_lights);
+  Same(prepared.primary, compacted.primary);
+  assert(compacted.policy.z == prepared.policy.z && compacted.policy.w == prepared.policy.w);
+  light.transform.values[13] = std::numeric_limits<float>::infinity();
+  world.UpdateLight(point, light, merlin::ChangeAspect::Transform);
+  extractor.Apply(world, world.Commit());
+  bool rejected = false;
+  try {
+    (void)PrepareForwardLighting(*extractor.snapshot(), {}, explicit_lights);
+  } catch (const RendererError& error) {
+    rejected = error.code() == RendererErrorCode::InvalidRequest &&
+               error.operation() == "extract Forward point lighting";
+  }
+  assert(rejected);
+}
+
 } // namespace
 
 int main() {
   DrawPolicies();
   ViewDirections();
+  ExplicitPointLights();
   using merlin::render::ExtractForwardDirectionalLighting;
   merlin::RenderWorld world;
   merlin::extraction::SceneExtractor extractor;

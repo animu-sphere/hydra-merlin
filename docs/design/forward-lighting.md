@@ -1,9 +1,9 @@
 # Forward lighting
 
-**Last reviewed:** 2026-11-23
+**Last reviewed:** 2026-11-28
 
 Forward is the image reference for optional shading paths. This document
-defines the Forward lighting contract: directional-light selection, Hydra light
+defines the Forward lighting contract: direct-light selection, Hydra light
 energy conversion, the default output profile, and the validation rules that
 compare backends and host presentation paths. It does not define a complete
 physically based lighting model. Current implementation limits are listed in
@@ -33,6 +33,24 @@ fallback. Point, Spot and Dome records are not selected by this profile.
 The common conversion runs once per material preparation/render encoding, not
 once per draw on Metal. It does not modify snapshots, geometry, material
 variants or GPU resource identity.
+
+## Explicit direct lights
+
+Explicit Forward lighting adds up to eight point and directional lights in
+stable handle order, with a separate slot for the selected HDR dome. Hydra
+uses explicit lighting, and native requests can set
+`forward_lighting.explicit_lights`. The point-light position is the translation
+of its world transform. Its intensity is the face-on, unit-albedo Lambert
+response at one scene unit from the source.
+Each fragment uses the direction toward the source for Lambert and, for
+specular Forward materials, GGX. Both terms have inverse-square falloff.
+The squared-distance denominator has a floor of `1e-6` scene units squared.
+A fragment at the light position receives zero contribution from that light.
+
+The shared shader reconstructs world position from the rasterized clip
+position using the inverse view-projection prepared once per frame when a
+selected point light is present. Selected points with invalid position or
+energy, and a non-invertible view-projection, raise `InvalidRequest`.
 
 ## Shared implementation boundary
 
@@ -307,6 +325,17 @@ zero and clean Sync does not revise the light. The conversion applies equally
 to authored Hydra distant lights; native Core-authored intensity remains a
 directly specified Lambert response.
 
+### Hydra point lights
+
+Hydra ingests USD `SphereLight` with `treatAsPoint` enabled. The adapter
+multiplies intensity by `2^exposure`
+and `diffuse`, then divides by pi for the unit-distance Lambert response.
+Radius and `normalize` leave the zero-size conversion unchanged. A sphere
+without the point hint is omitted with `hydra.light.unsupported-sphere`.
+Invalid energy or position uses `hydra.light.invalid-parameters` and retains
+the previous valid light when one exists. See the
+[OpenUSD SphereLight schema](https://openusd.org/release/user_guides/schemas/usdLux/SphereLight.html).
+
 ### usdview light controls
 
 Hydra requests explicit lighting. **Enable Scene Lights** controls the authored
@@ -374,6 +403,14 @@ directional inputs, removes an unselected Point record that moves the last table
 slot, and requires exact four-AOV parity with zero geometry upload and no
 pipeline creation. Native Forward compares handwritten and generated MaterialX
 prototype evaluation; this does not cover generated-material Hydra ingestion.
+
+The Vulkan output fixture checks point-light cosine and inverse-square
+falloff across the surface and GGX highlights at two distances. It also checks
+mixed directional and point contributions, exact recovery after light motion
+or removal, unchanged depth and IDs, and zero geometry uploads or pipeline
+creation during light edits. The usdview lighting fixture checks authored
+point-light motion, exposure edits, area-light fallback, and the Scene Lights
+switch. Presentation comparisons include these captures.
 
 The Vulkan output fixture also lights a metallic patch with a small HDR
 emitter in an otherwise black dome. All four Forward paths check the mirror
