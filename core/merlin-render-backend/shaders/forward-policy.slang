@@ -43,6 +43,7 @@ struct MaterialConstants
     float4 light_direction_intensity;
     float4 light_color_alpha_cutoff;
     float4 diffuse_environment[9];
+    // Exposure, tone mapping, inverse exposure, Metal opaque scene available.
     float4 output_transform;
     // x: +/-1 derivative geometric-normal orientation, y: surface debug view,
     // z: flat normals, w: use display color (1) or hidden wire fill (2).
@@ -525,7 +526,7 @@ float4 ShadeForwardSurface(
     MaterialConstants material,
     float4 base_color,
     DrawConstants draw, ForwardSpecularSurface glossy, float3 environment_specular,
-    float3 environment_transmission, float3 emissive_sample)
+    float3 environment_transmission, float3 emissive_sample, bool opaque_capture = false)
 {
     float4 shaded = base_color;
     if (material.surface_policy.y != 0.0f)
@@ -610,11 +611,11 @@ float4 ShadeForwardSurface(
         // RGB remains linear. Exposure is 2^EV; Reinhard divides by inverse
         // exposure to avoid overflowing finite HDR inputs at positive EV.
         // Presentation alone applies display encoding. Alpha is unchanged.
-        if (!MERLIN_FORWARD_OPAQUE_CAPTURE && material.output_transform.y == 1.0f)
+        if (!(MERLIN_FORWARD_OPAQUE_CAPTURE || opaque_capture) && material.output_transform.y == 1.0f)
         {
             shaded.rgb = shaded.rgb / (material.output_transform.z + shaded.rgb);
         }
-        else if (!MERLIN_FORWARD_OPAQUE_CAPTURE)
+        else if (!(MERLIN_FORWARD_OPAQUE_CAPTURE || opaque_capture))
         {
             shaded.rgb *= material.output_transform.x;
         }
@@ -627,18 +628,23 @@ float4 ShadeForwardSurface(
     return shaded;
 }
 
-#ifdef MERLIN_FORWARD_SCENE_SET
+#if defined(MERLIN_FORWARD_SCENE_SET) || defined(MERLIN_METAL_OPAQUE_SCENE)
+// Metal links separately compiled Forward entries into one library. Inline
+// the shared ray helpers so the entries do not export duplicate symbols.
+[ForceInline]
 float ForwardRayExit(float plane, float slope, float limit)
 {
     return slope < 0.0f ? min(limit, -plane / slope) : limit;
 }
 
+[ForceInline]
 float ForwardOpaqueDepthAt(float2 position, uint2 extent)
 {
     int2 pixel = clamp(int2(position), int2(0), int2(extent) - 1);
     return opaque_scene_depth.Load(int3(pixel, 0));
 }
 
+[ForceInline]
 bool SampleForwardOpaqueScene(ForwardVertexOutput input, DrawConstants draw,
     float3 direction, out float3 radiance)
 {
@@ -674,6 +680,9 @@ bool SampleForwardOpaqueScene(ForwardVertexOutput input, DrawConstants draw,
     // The projected ray is a line in framebuffer coordinates and device
     // depth. Recheck the texel at the candidate intersection to avoid
     // sampling across depth discontinuities.
+#ifdef MERLIN_METAL_OPAQUE_SCENE
+    end.y = -end.y;
+#endif
     float2 delta = (end.xy * 0.5f + 0.5f) * float2(extent) - input.position.xy;
     int steps = int(clamp(ceil(max(abs(delta.x), abs(delta.y))), 1.0f, 32.0f));
     for (int step = 1; step <= steps; ++step)
@@ -732,7 +741,9 @@ float4 ShadeForward(
     float3 emissive_sample,
     float opacity_sample,
     DrawConstants draw,
-    Texture2D<float4> specular_environment)
+    Texture2D<float4> specular_environment,
+    bool opaque_capture = false,
+    bool sample_opaque_scene = true)
 {
     if (material.surface_policy.w == 1.0f)
         return (draw.feature_mask & kGeometryColorFlag) != 0u
@@ -783,8 +794,8 @@ float4 ShadeForward(
             float3 refracted = refract(-glossy.view, normal, material.surface_factors.w);
             float3 incident = float3(0.0f);
             bool hit = false;
-#ifdef MERLIN_FORWARD_SCENE_SET
-            if (!MERLIN_FORWARD_OPAQUE_CAPTURE)
+#if defined(MERLIN_FORWARD_SCENE_SET) || defined(MERLIN_METAL_OPAQUE_SCENE)
+            if (!(MERLIN_FORWARD_OPAQUE_CAPTURE || opaque_capture) && sample_opaque_scene)
                 hit = SampleForwardOpaqueScene(input, draw, refracted, incident);
 #endif
             if (!hit && material.specular_environment_scale.w != 0.0f)
@@ -802,7 +813,7 @@ float4 ShadeForward(
         }
     }
     float4 shaded = ShadeForwardSurface(surface, material, base_color, draw, glossy,
-        environment_specular, transmitted, emissive_sample);
+        environment_specular, transmitted, emissive_sample, opaque_capture);
     if ((draw.feature_mask & kOpacityTextureFlag) != 0u)
         shaded.a = 1.0f;
     return shaded;

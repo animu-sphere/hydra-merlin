@@ -19,9 +19,8 @@ ForwardVertexOutput merlin_vertex(ForwardVertexInput input)
     return EvaluateMetalVertex(input, draw_constants);
 }
 
-[shader("fragment")]
-ForwardFragmentOutput merlin_fragment_argument_buffer(
-    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace)
+[ForceInline]
+float4 EvaluateMetalArgumentBuffer(ForwardVertexOutput input, bool front_facing, bool opaque_capture)
 {
     float4 texture_sample = float4(1.0f);
     if (HasBaseColorTexture(draw_constants))
@@ -31,12 +30,25 @@ ForwardFragmentOutput merlin_fragment_argument_buffer(
         SampleMetalNormalTexture(input, draw_constants, material_constants),
         SampleMetalScalarTextures(input, draw_constants, material_constants),
         SampleMetalEmissiveTexture(input, draw_constants, material_constants),
-        SampleMetalOpacityTexture(input, draw_constants, material_constants));
+        SampleMetalOpacityTexture(input, draw_constants, material_constants), opaque_capture);
 }
 
 [shader("fragment")]
-ForwardFragmentOutput merlin_fragment_conventional(
+ForwardFragmentOutput merlin_fragment_argument_buffer(
     ForwardVertexOutput input, bool front_facing : SV_IsFrontFace)
+{
+    return MakeForwardFragmentOutput(EvaluateMetalArgumentBuffer(input, front_facing, false), draw_constants);
+}
+
+[shader("fragment")]
+float4 merlin_fragment_opaque_argument_buffer(
+    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace) : SV_Target0
+{
+    return EvaluateMetalArgumentBuffer(input, front_facing, true);
+}
+
+[ForceInline]
+float4 EvaluateMetalConventional(ForwardVertexOutput input, bool front_facing, bool opaque_capture)
 {
     float4 texture_sample = float4(1.0f);
     if (HasBaseColorTexture(draw_constants))
@@ -56,5 +68,19 @@ ForwardFragmentOutput merlin_fragment_conventional(
     if ((draw_constants.feature_mask & kOpacityTextureFlag) != 0u)
         opacity_sample = ForwardOpacity(opacity_texture.Sample(opacity_sampler, input.texture_coordinate).rgb);
     return ShadeMetalForward(input, front_facing, draw_constants, material_constants, texture_sample,
-        normal_sample, scalar_factors, emissive_sample, opacity_sample);
+        normal_sample, scalar_factors, emissive_sample, opacity_sample, opaque_capture);
+}
+
+[shader("fragment")]
+ForwardFragmentOutput merlin_fragment_conventional(
+    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace)
+{
+    return MakeForwardFragmentOutput(EvaluateMetalConventional(input, front_facing, false), draw_constants);
+}
+
+[shader("fragment")]
+float4 merlin_fragment_opaque_conventional(
+    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace) : SV_Target0
+{
+    return EvaluateMetalConventional(input, front_facing, true);
 }

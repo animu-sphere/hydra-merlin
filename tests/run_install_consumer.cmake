@@ -170,6 +170,7 @@ if(MERLIN_EXPECTED_METAL)
     endif()
   endforeach()
   foreach(_entry forward.vertex forward.conventional forward.argument-buffer
+      forward.opaque-conventional forward.opaque-argument-buffer forward.opaque-gpu-scene
       forward.gpu-scene-vertex forward.gpu-scene-fragment forward.color-convert
       presentation.vertex presentation.fragment)
     foreach(_suffix metal metal.reflection.json)

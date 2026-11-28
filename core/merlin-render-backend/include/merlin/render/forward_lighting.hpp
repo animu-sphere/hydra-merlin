@@ -69,6 +69,15 @@ struct ForwardFramePolicy {
   Vec4 surface_policy{1.0F, 0.0F, 0.0F, 0.0F};
 };
 
+[[nodiscard]] inline bool IsForwardTransmissiveMaterial(
+    const extraction::MaterialRecord& material, bool has_texcoords) noexcept {
+  return material.parameters.transmission_weight > 0.0F &&
+      HasMaterialFeature(material.features, MaterialFeature::DirectionalLight) &&
+      HasMaterialFeature(material.features, MaterialFeature::ForwardSpecular) &&
+      (material.parameters.metallic < 1.0F ||
+          (material.metallic_texture && has_texcoords));
+}
+
 [[nodiscard]] inline Vec4 PackForwardSpecularFactors(const MaterialParameterBlock& material) {
   const double ior = material.specular_ior;
   const double fresnel = (ior - 1.0) / (ior + 1.0);

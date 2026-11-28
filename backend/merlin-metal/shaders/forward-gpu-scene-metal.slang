@@ -21,13 +21,13 @@ ForwardVertexOutput merlin_vertex_gpu_scene(ForwardVertexInput input)
         gpu_geometries[draw.geometry_index], gpu_instances[draw.instance_index], gpu_materials[draw.material_index]));
 }
 
-[shader("fragment")]
-ForwardFragmentOutput merlin_fragment_gpu_scene(
-    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace)
+[ForceInline]
+float4 EvaluateMetalGpuScene(ForwardVertexOutput input, bool front_facing,
+    bool opaque_capture, out DrawConstants constants)
 {
     GpuDraw draw = gpu_draws[gpu_scene_constants.draw_slot];
     GpuMaterial material = gpu_materials[draw.material_index];
-    DrawConstants constants = LoadForwardGpuDrawConstants(gpu_scene_constants.view_projection,
+    constants = LoadForwardGpuDrawConstants(gpu_scene_constants.view_projection,
         gpu_geometries[draw.geometry_index], gpu_instances[draw.instance_index], material);
     MaterialConstants effective_material = LoadForwardGpuMaterialConstants(material, material_constants);
     float4 texture_sample = float4(1.0f);
@@ -38,5 +38,22 @@ ForwardFragmentOutput merlin_fragment_gpu_scene(
         texture_sample, SampleMetalNormalTexture(input, constants, effective_material),
         SampleMetalScalarTextures(input, constants, effective_material),
         SampleMetalEmissiveTexture(input, constants, effective_material),
-        SampleMetalOpacityTexture(input, constants, effective_material));
+        SampleMetalOpacityTexture(input, constants, effective_material), opaque_capture);
+}
+
+[shader("fragment")]
+ForwardFragmentOutput merlin_fragment_gpu_scene(
+    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace)
+{
+    DrawConstants constants;
+    float4 color = EvaluateMetalGpuScene(input, front_facing, false, constants);
+    return MakeForwardFragmentOutput(color, constants);
+}
+
+[shader("fragment")]
+float4 merlin_fragment_opaque_gpu_scene(
+    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace) : SV_Target0
+{
+    DrawConstants constants;
+    return EvaluateMetalGpuScene(input, front_facing, true, constants);
 }

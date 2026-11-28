@@ -226,8 +226,9 @@ they are not implied to work by the availability of the surrounding adapter.
   uses the selected dome on a scene miss. Windows Vulkan validates screen-space
   refraction of opaque Mesh radiance in conventional, bindless, GPU Scene and
   GPU-driven Forward. Open Chess Set captures show the board through the pawn
-  heads and match between Tier 0 and HgiVulkan on OpenUSD 26.08. Metal uses
-  dome-only transmission, with shader compilation and reflection evidence.
+  heads and match between Tier 0 and HgiVulkan on OpenUSD 26.08. Metal
+  implements opaque Mesh refraction with Slang MSL generation and reflection
+  coverage. Native Metal and usdview GPU runs are pending.
   Thin-walled transmission and volumetric transport remain outside this profile.
 - Custom Vulkan HDR environments have no Metal parity claim.
 - Cross-backend evidence compares center samples; full-image Vulkan/Metal

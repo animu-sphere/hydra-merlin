@@ -1,6 +1,9 @@
 // Native Metal upload/binding ABI; shading policy belongs to Core.
 #define MERLIN_EXPLICIT_DRAW_CONSTANTS 1
 #define MERLIN_SEPARATE_SAMPLER_INDEX 1
+#define MERLIN_METAL_OPAQUE_SCENE 1
+[[vk::binding(21, 0)]] Texture2D<float4> opaque_scene_color : register(t9);
+[[vk::binding(22, 0)]] DepthTexture2D opaque_scene_depth : register(t10);
 #include "../../../core/merlin-render-backend/shaders/forward-policy.slang"
 
 struct ResourceTable
@@ -23,15 +26,15 @@ ForwardVertexOutput EvaluateMetalVertex(ForwardVertexInput input, DrawConstants 
 }
 
 [ForceInline]
-ForwardFragmentOutput ShadeMetalForward(
+float4 ShadeMetalForward(
     ForwardVertexOutput input, bool front_facing, DrawConstants draw,
     MaterialConstants material, float4 texture_sample, float4 normal_sample,
-    float2 scalar_factors, float3 emissive_sample, float opacity_sample)
+    float2 scalar_factors, float3 emissive_sample, float opacity_sample, bool opaque_capture)
 {
     input.color *= material.base_color;
-    return MakeForwardFragmentOutput(ShadeForward(input, front_facing,
+    return ShadeForward(input, front_facing,
         material, texture_sample, normal_sample, scalar_factors, emissive_sample, opacity_sample,
-        draw, specular_environment), draw);
+        draw, specular_environment, opaque_capture, material.output_transform.w != 0.0f);
 }
 
 // Argument-table normal texture read; the material block carries its slots.

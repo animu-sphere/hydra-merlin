@@ -68,6 +68,17 @@ void Backend::Impl::CreateLibraryAndPipeline() {
   if (!float_pipeline_)
     throw render::RendererError(render::RendererErrorCode::BackendFailure,
         "create Metal float Forward pipeline", String(error.localizedDescription));
+  MTLRenderPipelineDescriptor* opaque = [descriptor copy];
+  opaque.label = @"hdMerlin opaque Forward capture";
+  opaque.colorAttachments[1].pixelFormat = MTLPixelFormatInvalid;
+  opaque.colorAttachments[2].pixelFormat = MTLPixelFormatInvalid;
+  NSString* opaque_name = bindless_ ? @"merlin_fragment_opaque_argument_buffer"
+                                    : @"merlin_fragment_opaque_conventional";
+  opaque.fragmentFunction = [library_ newFunctionWithName:opaque_name];
+  opaque_scene_pipeline_ = [device_ newRenderPipelineStateWithDescriptor:opaque error:&error];
+  if (!opaque_scene_pipeline_)
+    throw render::RendererError(render::RendererErrorCode::BackendFailure,
+        "create Metal opaque Forward capture pipeline", String(error.localizedDescription));
   MTLRenderPipelineDescriptor* dome = [MTLRenderPipelineDescriptor new];
   dome.label = @"hdMerlin dome background";
   dome.vertexFunction = [library_ newFunctionWithName:@"merlin_dome_vertex"];
@@ -142,6 +153,14 @@ void Backend::Impl::CreateLibraryAndPipeline() {
     if (!float_gpu_scene_pipeline_)
       throw render::RendererError(render::RendererErrorCode::BackendFailure,
           "create Metal float GPU Scene pipeline", String(error.localizedDescription));
+    opaque.label = @"hdMerlin opaque GPU Scene capture";
+    opaque.vertexFunction = descriptor.vertexFunction;
+    opaque.fragmentFunction = [library_ newFunctionWithName:@"merlin_fragment_opaque_gpu_scene"];
+    opaque_scene_gpu_scene_pipeline_ =
+        [device_ newRenderPipelineStateWithDescriptor:opaque error:&error];
+    if (!opaque_scene_gpu_scene_pipeline_)
+      throw render::RendererError(render::RendererErrorCode::BackendFailure,
+          "create Metal opaque GPU Scene capture pipeline", String(error.localizedDescription));
     argument_encoder_ = [fragment newArgumentEncoderWithBufferIndex:3];
     if (argument_encoder_ == nil) {
       throw render::RendererError(render::RendererErrorCode::BackendFailure,

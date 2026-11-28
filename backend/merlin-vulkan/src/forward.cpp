@@ -794,13 +794,9 @@ void Renderer::Impl::PrepareMaterialDescriptors(
 }
 
 bool Renderer::Impl::IsTransmissiveDraw(const extraction::DrawRecord& draw) const {
-  const auto& material = material_records_[draw.material_index];
   return selected_material_artifacts_[draw.material_index] == nullptr &&
-      material.parameters.transmission_weight > 0.0F &&
-      HasMaterialFeature(material.features, MaterialFeature::DirectionalLight) &&
-      HasMaterialFeature(material.features, MaterialFeature::ForwardSpecular) &&
-      (material.parameters.metallic < 1.0F ||
-          (material.metallic_texture && geometry_records_[draw.geometry_index].has_texcoords));
+      render::IsForwardTransmissiveMaterial(material_records_[draw.material_index],
+          geometry_records_[draw.geometry_index].has_texcoords);
 }
 
 bool Renderer::Impl::NeedsOpaqueSceneCapture(const RenderRequest& request) const {

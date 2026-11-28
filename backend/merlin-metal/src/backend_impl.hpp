@@ -101,6 +101,8 @@ private:
     std::uint32_t height{};
     id<MTLTexture> color;
     id<MTLTexture> gaussian_color = nil;
+    id<MTLTexture> opaque_scene_color = nil;
+    id<MTLTexture> opaque_scene_depth = nil;
     id<MTLTexture> depth;
     id<MTLTexture> prim_id;
     id<MTLTexture> instance_id;
@@ -300,6 +302,8 @@ private:
   void EnsureTargets(FrameContext& frame, std::uint32_t width,
       std::uint32_t height, bool gaussian_color, FrameBuild& build);
 
+  bool EnsureOpaqueSceneTargets(FrameContext& frame, FrameBuild& build);
+
   void EncodeArgumentBuffer(FrameContext& frame, FrameBuild& build);
 
   static MaterialConstants
@@ -321,6 +325,12 @@ private:
 
   void EncodeRender(id<MTLCommandBuffer> command, FrameContext& frame,
       const render::RenderRequest& request, FrameBuild& build);
+
+  void EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
+      const FrameContext& frame, const render::RenderRequest& request,
+      FrameBuild& build, const render::ForwardLighting& lighting,
+      const render::ForwardFramePolicy& frame_policy, bool float_color,
+      bool opaque_capture);
 
   void EncodePresentation(id<MTLCommandBuffer> command, FrameContext& frame,
       id<CAMetalDrawable> drawable, FrameBuild& build);
@@ -370,6 +380,9 @@ private:
   id<MTLRenderPipelineState> pipeline_;
   id<MTLRenderPipelineState> dome_pipeline_;
   id<MTLTexture> disabled_specular_environment_;
+  id<MTLTexture> disabled_opaque_scene_depth_;
+  id<MTLRenderPipelineState> opaque_scene_pipeline_;
+  id<MTLRenderPipelineState> opaque_scene_gpu_scene_pipeline_;
   id<MTLRenderPipelineState> float_dome_pipeline_;
   std::array<id<MTLRenderPipelineState>, 2> mesh_display_pipelines_;
   std::array<id<MTLRenderPipelineState>, 2> float_mesh_display_pipelines_;

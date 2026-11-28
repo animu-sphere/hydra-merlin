@@ -8,8 +8,8 @@ Deferred work and future milestones are in the [backlog](backlog.md).
 
 ## Forward MaterialX transmission
 
-- Implement Metal opaque scene sampling for pawn-top refraction and verify it
-  with the native HDR backdrop and Open Chess Set gates. See the
+- Run the Metal opaque scene refraction gates on Apple hardware. Check the
+  native HDR backdrop and Open Chess Set in Tier 0 and HgiMetal. See the
   [transmission profile](../design/forward-lighting.md#dielectric-transmission).
 
 ## v0.18.0 — High-resolution Gaussian tiles

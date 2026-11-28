@@ -50,11 +50,15 @@ for stem, entry, stage in [
     ("forward.vertex", "merlin_vertex", "vertex"),
     ("forward.conventional", "merlin_fragment_conventional", "fragment"),
     ("forward.argument-buffer", "merlin_fragment_argument_buffer", "fragment"),
+    ("forward.opaque-conventional", "merlin_fragment_opaque_conventional", "fragment"),
+    ("forward.opaque-argument-buffer", "merlin_fragment_opaque_argument_buffer", "fragment"),
     ("forward.gpu-scene-vertex", "merlin_vertex_gpu_scene", "vertex"),
     ("forward.gpu-scene-fragment", "merlin_fragment_gpu_scene", "fragment"),
+    ("forward.opaque-gpu-scene", "merlin_fragment_opaque_gpu_scene", "fragment"),
 ]:
     data, source = load(stem, entry, stage)
     scene = "gpu-scene" in stem
+    opaque = ".opaque-" in stem
     constants(parameter(data, source, "gpu_scene_constants" if scene else "draw_constants",
                         "constantBuffer", 1), 80 if scene else 144,
               scene_fields if scene else draw_fields)
@@ -65,10 +69,23 @@ for stem, entry, stage in [
     else:
         constants(parameter(data, source, "material_constants", "constantBuffer", 2), 944, material_fields)
         parameter(data, source, "specular_environment", "shaderResource", 8, "texture")
-        outputs = data["entryPoints"][0]["result"]["type"]["fields"]
-        assert [f["binding"]["index"] for f in outputs] == [0, 1, 2]
-        assert outputs[0]["type"]["elementType"]["scalarType"] == "float32"
-        assert [f["type"]["scalarType"] for f in outputs[1:]] == ["uint32", "uint32"]
+        result = data["entryPoints"][0]["result"]
+        if opaque:
+            assert result["binding"]["index"] == 0
+            assert result["type"]["elementCount"] == 4
+            assert result["type"]["elementType"]["scalarType"] == "float32"
+            assert "opaque_scene_color_" not in source and "opaque_scene_depth_" not in source
+        else:
+            # These fragment AIR files link into the same metallib.
+            for helper in ("ForwardRayExit", "ForwardOpaqueDepthAt", "SampleForwardOpaqueScene"):
+                assert not re.search(rf"(?m)^(?:float|bool) {helper}_\d+\(", source), (stem, helper)
+            parameter(data, source, "opaque_scene_color", "shaderResource", 9, "texture")
+            parameter(data, source, "opaque_scene_depth", "shaderResource", 10, "texture")
+            assert re.search(r"depth2d<float, access::\w+> opaque_scene_depth_\d+", source)
+            outputs = result["type"]["fields"]
+            assert [f["binding"]["index"] for f in outputs] == [0, 1, 2]
+            assert outputs[0]["type"]["elementType"]["scalarType"] == "float32"
+            assert [f["type"]["scalarType"] for f in outputs[1:]] == ["uint32", "uint32"]
     if scene:
         for name, slot, size in [("gpu_geometries", 4, 64), ("gpu_instances", 5, 128),
                                  ("gpu_materials", 6, 160), ("gpu_draws", 7, 32)]:
@@ -77,13 +94,13 @@ for stem, entry, stage in [
             fields = typ["resultType"]["fields"]
             assert max(f["binding"]["offset"] + f["binding"]["size"] for f in fields) == size
             assert re.search(rf"device const\* {name}_\d+", source), name
-    if stem in ("forward.argument-buffer", "forward.gpu-scene-fragment"):
+    if stage == "fragment" and (stem.endswith("argument-buffer") or scene):
         typ = parameter(data, source, "resources", "constantBuffer", 3)
         fields = typ["elementType"]["fields"]
         assert [(f["name"], f["type"]["elementCount"]) for f in fields] == [("textures", 128), ("samplers", 32)]
         assert [(f["binding"]["offset"], f["binding"]["size"]) for f in fields] == [(0, 1024), (1024, 256)]
         assert typ["elementVarLayout"]["binding"]["count"] == 160
-    if stem == "forward.conventional":
+    if stem.endswith("conventional"):
         parameter(data, source, "base_color_texture", "shaderResource", 0, "texture")
         parameter(data, source, "base_color_sampler", "samplerState", 0, "sampler")
         parameter(data, source, "normal_texture", "shaderResource", 1, "texture")
