@@ -63,9 +63,12 @@ Backend::Impl::Impl(const render::BackendCreateInfo& info, BackendOptions option
                                      width:1 height:1 mipmapped:NO];
     environment.usage = MTLTextureUsageShaderRead;
     disabled_specular_environment_ = [device_ newTextureWithDescriptor:environment];
-    if (disabled_specular_environment_ == nil) {
+    environment.pixelFormat = MTLPixelFormatDepth32Float;
+    environment.storageMode = MTLStorageModePrivate;
+    disabled_opaque_scene_depth_ = [device_ newTextureWithDescriptor:environment];
+    if (!disabled_specular_environment_ || !disabled_opaque_scene_depth_) {
       throw render::RendererError(render::RendererErrorCode::ResourceExhausted,
-          "create Metal environment binding", "newTexture returned nil");
+          "create Metal fallback texture bindings", "newTexture returned nil");
     }
     CreateLibraryAndPipeline();
     CreateDepthState();

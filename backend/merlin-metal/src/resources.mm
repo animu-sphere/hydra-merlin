@@ -401,6 +401,8 @@ void Backend::Impl::EnsureTargets(FrameContext& frame, std::uint32_t width,
   frame.height = height;
   frame.color = color;
   frame.gaussian_color = float_color;
+  frame.opaque_scene_color = nil;
+  frame.opaque_scene_depth = nil;
   frame.depth = depth;
   frame.prim_id = prim_id;
   frame.instance_id = instance_id;
@@ -408,6 +410,31 @@ void Backend::Impl::EnsureTargets(FrameContext& frame, std::uint32_t width,
   frame.depth_readback = depth_readback;
   frame.prim_readback = prim_readback;
   frame.instance_readback = instance_readback;
+}
+
+bool Backend::Impl::EnsureOpaqueSceneTargets(FrameContext& frame, FrameBuild& build) {
+  if (frame.opaque_scene_color)
+    return true;
+
+  MTLTextureDescriptor* descriptor =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+          width:frame.width height:frame.height mipmapped:NO];
+  descriptor.storageMode = MTLStorageModePrivate;
+  descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  id<MTLTexture> color = [device_ newTextureWithDescriptor:descriptor];
+  if (!color)
+    return false;
+  descriptor.pixelFormat = MTLPixelFormatDepth32Float;
+  id<MTLTexture> depth = [device_ newTextureWithDescriptor:descriptor];
+  if (!depth)
+    return false;
+
+  frame.opaque_scene_color = color;
+  frame.opaque_scene_depth = depth;
+  build.telemetry.allocation_count += 2;
+  build.telemetry.image_allocation_bytes +=
+      static_cast<std::uint64_t>(frame.width) * frame.height * (16U + 4U);
+  return true;
 }
 
 void Backend::Impl::EncodeArgumentBuffer(FrameContext& frame, FrameBuild& build) {

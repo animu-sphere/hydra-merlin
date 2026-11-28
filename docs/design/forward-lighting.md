@@ -232,7 +232,7 @@ tone mapping. The rasterized interface supplies coverage, depth and picking
 IDs, including at full transmission.
 [MaterialX PBR specification](https://github.com/AcademySoftwareFoundation/MaterialX/blob/main/documents/Specification/MaterialX.PBRSpec.md)
 
-The Vulkan Forward pass captures the nearest opaque and alpha-masked Mesh
+Vulkan and Metal Forward capture the nearest opaque and alpha-masked Mesh
 surfaces into frame-owned scene-linear floating-point color and device depth
 when both opaque and transmissive draws are present. Capture requires
 renderable, sampleable `RGBA32F` and `D32F` images. The opaque pass applies
@@ -243,15 +243,18 @@ opaque radiance at a verified hit. Missing and off-screen hits sample the
 prefiltered dome at the material's roughness, including when the panorama is
 hidden. The screen-space approximation has a bounded search and can miss
 thin or occluded geometry. It resolves one interface against the opaque Mesh
-snapshot. The dome supplies incident radiance on Metal.
+snapshot. Metal converts NDC +Y to decreasing framebuffer row indices before
+walking the same ray as Vulkan.
 
 Unsupported weight or tint inputs (including textures) and active
 `thin_walled`, depth, scatter, dispersion or extra roughness use zero
 transmission and report `hydra.material.materialx-subset`. Constant edits
-update material values. The first mixed opaque/transmissive frame creates the
-capture targets and the opaque pass pipelines, which are reused by the frame
-context until its targets are recreated. The generated material prototype
-continues to supply its diffuse Forward profile for opaque draws.
+update material values. Each frame context allocates its capture targets on
+the first mixed opaque/transmissive submission and reuses them at the same
+extent. Metal creates the capture pipelines with its other Forward pipelines
+and uses dome-only transmission if capture textures cannot be allocated.
+The generated Vulkan material prototype continues to supply its diffuse
+Forward profile for opaque draws.
 
 ## Output transform
 

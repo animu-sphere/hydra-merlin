@@ -39,6 +39,9 @@ after its public API and release process are established.
 - Vulkan Forward samples opaque Mesh radiance through transmissive Standard
   Surface materials. The Open Chess Set gate checks that the board is visible
   through the tinted pawn heads.
+- Metal Forward also captures and refracts opaque Mesh radiance. Native
+  fixtures check HDR color, vertical ray direction and picking coverage, and
+  the Open Chess Set gate checks the board through the pawn heads.
 - Hydra builds enable OpenSubdiv by default. usdview Complexity requests the
   same levels as Storm. Large meshes use the highest requested refinement
   that fits the CPU working-memory budget.
@@ -47,11 +50,11 @@ after its public API and release process are established.
 
 ### Changed
 
-- Backend contract 18, shader ABI 26 and GPU Scene ABI 8 carry the Forward
+- Backend contract 18, shader ABI 27 and GPU Scene ABI 8 carry the Forward
   dielectric transmission parameters, specular factors, and emissive and
   opacity texture bindings. The Forward shader ABI adds Vulkan opaque scene
-  color and depth bindings, a clip-to-world matrix for positional lighting,
-  and spot cone constants.
+  and Metal opaque scene color and depth bindings, a clip-to-world matrix
+  for positional lighting, and spot cone constants.
   Rebuild SDK consumers and shader artifacts.
 
 ### Fixed

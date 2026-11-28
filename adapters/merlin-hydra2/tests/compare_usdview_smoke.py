@@ -318,11 +318,12 @@ def main() -> None:
                 raise ValueError("Open Chess Set stages differ between presentation paths")
             if forward_reports[0]["backend"] != forward_reports[1]["backend"]:
                 raise ValueError("Open Chess Set backends differ between presentation paths")
-            if forward_reports[0]["backend"] == "vulkan":
-                refraction = [report["pawn_refraction_changed_pixels"] for report in forward_reports]
-                if refraction[0] != refraction[1] or refraction[0] <= 8:
-                    raise ValueError("pawn refraction coverage differs between presentation paths")
-                phases += CHESS_REFRACTION_PHASES
+            refraction = [report["pawn_refraction_changed_pixels"] for report in forward_reports]
+            if any(type(count) is not int or count <= 8 for count in refraction):
+                raise ValueError("missing pawn refraction coverage")
+            if refraction[0] != refraction[1]:
+                raise ValueError("pawn refraction coverage differs between presentation paths")
+            phases += CHESS_REFRACTION_PHASES
         if args.forward_lighting_only:
             expected = list(LIGHTING_PHASES)
             for report in forward_reports:

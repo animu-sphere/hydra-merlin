@@ -103,9 +103,7 @@ def testUsdviewInputFunction(appController):
             stage, pixels(material_pixels), capture, pixels)
         settings.domeLightEnabled = True
         transmission = _check_pawn_transmission(stage, pixels(dome_pixels), capture, pixels)
-        refraction = None
-        if os.environ["MERLIN_HYDRA2_TEST_BACKEND"] == "vulkan":
-            refraction = _check_pawn_refraction(stage, pixels(dome_pixels), capture, pixels)
+        refraction = _check_pawn_refraction(stage, pixels(dome_pixels), capture, pixels)
         settings.domeLightEnabled = False
         specular, emission, opacity = _check_standard_surface(
             stage, settings, view, scene_camera, capture)

@@ -409,6 +409,117 @@ void RunFixture(merlin::render::Backend& backend, merlin::Vec4 albedo,
   Require(backend.statistics().validation_messages == 0, "validation messages");
 }
 
+void RunSceneRefractionFixture(const merlin::render::BackendCreateInfo& info, bool gpu_scene) {
+  using namespace merlin;
+  using namespace merlin::render;
+
+  const GpuScenePackingCapacities capacities{1, 2, 2, 2};
+  merlin::metal::BackendOptions options;
+  if (gpu_scene)
+    options.gpu_scene_capacities = capacities;
+  auto backend = merlin::metal::BackendFactory(options).Create(info);
+  GpuScenePackingState packing(capacities);
+  const std::vector placements{GpuGeometryPlacement{0, 0}};
+  const std::vector identities{GpuInstanceIdentity{17, 23}, GpuInstanceIdentity{29, 31}};
+  const std::vector bindings(2, GpuMaterialBinding{});
+
+  RenderWorld world;
+  extraction::SceneExtractor extractor;
+  CameraDescriptor camera;
+  camera.projection.values[10] = -1.0F;
+  camera.projection.values[14] = 1.0F;
+  extractor.SetActiveCamera(world.CreateCamera(camera));
+  MeshDescriptor mesh;
+  mesh.positions = {{-0.7F, -0.7F, 0.5F}, {0.7F, -0.7F, 0.5F},
+      {0.7F, 0.7F, 0.5F}, {-0.7F, 0.7F, 0.5F}};
+  mesh.normals.assign(4, {0, 0, 1});
+  mesh.indices = {0, 1, 2, 0, 2, 3};
+  MaterialDescriptor glass;
+  glass.features = MaterialFeature::DirectionalLight | MaterialFeature::ForwardSpecular;
+  glass.parameters.transmission_color = {0.25F, 0.5F, 1.0F};
+  InstanceDescriptor front;
+  front.mesh = world.CreateMesh(mesh);
+  front.material = world.CreateMaterial(glass);
+  world.CreateInstance(front);
+  MaterialDescriptor emission;
+  emission.features = MaterialFeature::DirectionalLight;
+  emission.parameters.emissive_radiance = {4.0F, 0.5F, 0.0F};
+  InstanceDescriptor backdrop;
+  backdrop.mesh = front.mesh;
+  backdrop.material = world.CreateMaterial(emission);
+  backdrop.transform.values[14] = -0.25F;
+  const auto backdrop_instance = world.CreateInstance(backdrop);
+
+  RenderRequest request;
+  request.width = request.height = 65;
+  request.forward_lighting.explicit_lights = true;
+  request.output_transform = {-1.0F, ToneMapping::Reinhard};
+  request.products = {{Aov::Color, true}, {Aov::Depth, true},
+      {Aov::PrimId, true}, {Aov::InstanceId, true}};
+  std::uint64_t completion{};
+  const auto render = [&](std::uint32_t expected_draws = 2) {
+    extractor.Apply(world, world.Commit());
+    request.snapshot = extractor.snapshot();
+    if (gpu_scene) {
+      request.gpu_scene_update = std::make_shared<GpuScenePackedFrameUpdate>(
+          packing.Apply(*request.snapshot, completion, completion, {placements, identities, bindings}));
+    }
+    auto result = backend->Resolve(backend->Submit(request));
+    completion = result.completion_value;
+    Require(result.telemetry.draw_count == expected_draws &&
+            result.telemetry.gpu_scene_draw_count == (gpu_scene ? expected_draws : 0U),
+        "scene refraction changed draw counts or fell back from GPU Scene");
+    return result;
+  };
+  constexpr std::size_t center = 32U * 65U + 32U;
+  const auto rgb = [&](const RenderResult& result, std::size_t channel) {
+    return result.color.pixels[center * 4 + channel];
+  };
+  const auto same_geometry = [](const RenderResult& a, const RenderResult& b) {
+    return a.depth.pixels == b.depth.pixels && a.prim_id.pixels == b.prim_id.pixels &&
+        a.instance_id.pixels == b.instance_id.pixels;
+  };
+  const auto opaque = render();
+  Require(rgb(opaque, 0) == 0 && opaque.depth.pixels[center] == 0.5F &&
+          opaque.prim_id.pixels[center] != std::numeric_limits<std::uint32_t>::max(),
+      "scene refraction fixture did not draw the glass surface");
+  glass.parameters.transmission_weight = 1.0F;
+  world.UpdateMaterial(front.material, glass, ChangeAspect::MaterialParameters);
+  for (std::uint32_t i = 0; i < backend->capabilities().limits.max_frames_in_flight; ++i) {
+    const auto hit = render();
+    Require(same_geometry(hit, opaque) && rgb(hit, 3) == rgb(opaque, 3) &&
+            std::abs(int(rgb(hit, 0)) - 83) <= 2 && std::abs(int(rgb(hit, 1)) - 27) <= 2 &&
+            rgb(hit, 2) == 0,
+        "captured HDR transmission differs from the tint, exposure, depth or ID oracle");
+  }
+
+  // A slanted shading normal bends the ray toward the lower backdrop.
+  // Revisiting the same scene at IOR 1 must miss that narrow strip.
+  mesh.normals.assign(4, {0.0F, 0.8660254F, 0.5F});
+  world.UpdateMesh(front.mesh, mesh, ChangeAspect::Primvars);
+  backdrop.transform.values[5] = 0.07F;
+  backdrop.transform.values[13] = -0.115F;
+  world.UpdateInstance(backdrop_instance, backdrop);
+  const auto bent = render();
+  glass.parameters.specular_ior = 1.0F;
+  world.UpdateMaterial(front.material, glass, ChangeAspect::MaterialParameters);
+  const auto straight = render();
+  Require(rgb(bent, 0) > 70 && rgb(straight, 0) == 0 && same_geometry(bent, straight) &&
+          straight.telemetry.image_allocation_bytes == 0 &&
+          straight.telemetry.pipeline_creation_count == 0,
+      "vertical refraction missed the backdrop, changed coverage or reallocated targets");
+  glass.parameters.specular_ior = 1.5F;
+  world.UpdateMaterial(front.material, glass, ChangeAspect::MaterialParameters);
+  backdrop.visible = false;
+  world.UpdateInstance(backdrop_instance, backdrop, ChangeAspect::Visibility);
+  for (std::uint32_t i = 0; i < backend->capabilities().limits.max_frames_in_flight; ++i) {
+    Require(rgb(render(1), 0) == 0, "transmission sampled a stale opaque capture");
+  }
+  Require(backend->statistics().validation_messages == 0, "scene refraction validation messages");
+  std::cout << (gpu_scene ? "gpu-scene" : "direct")
+            << ": opaque scene refraction, HDR color, miss and AOVs passed\n";
+}
+
 } // namespace
 
 // Every Metal Forward entry builds the same surface context. The packed GPU
@@ -503,6 +614,8 @@ int main(int argc, char** argv) {
     RunFixture(*backend, {1, 1, 1, 1}, std::filesystem::path(argv[1]) / "white");
     RunSurfaceFixture(info, false);
     RunSurfaceFixture(info, true);
+    RunSceneRefractionFixture(info, false);
+    RunSceneRefractionFixture(info, true);
     std::cout << "Metal Forward directional selection and analytic images verified\n";
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
