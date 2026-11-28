@@ -11,6 +11,68 @@ Legend: ✅ done
 
 ---
 
+## Metal Forward scene refraction — 2026-11-29
+
+Apple M3 ran a Release build of `9a40d8c` on macOS 15.7.9, with Xcode 16.4,
+Slang 2026.8 and OpenUSD 26.08. The native Metal gate passed the HDR emissive
+backdrop hit and miss checks, the framebuffer Y refraction direction and
+the depth and picking checks for both direct draws and GPU Scene. Native
+execution enabled Metal API and shader validation.
+
+The installed Open Chess Set fixture passed in usdview with Tier 0 readback
+and HgiMetal GPU copy. All 87 image pairs matched pixel for pixel. The board
+emission changed 475 pixels through the pawn heads in each path, and removing
+the session-layer edits restored the exact authored image. The host gates
+enabled Metal API validation. The four CTest cases passed. The local JUnit
+report is `build/v018-metal-refraction.xml`. The captures and comparisons
+are beside the Hydra adapter in `build/v0168-hydra-metal/`.
+
+## Metal two-level Gaussian tile evaluation — 2026-11-29
+
+A Release prototype on the same Apple M3 grouped each 2×2 block of 16×16
+raster tiles into a 32×32 bin. It radix-sorted the coarse pairs in stable
+record order and queued occupied bins on the GPU. Light bins shared the
+ordered coarse range across their children. Heavy bins used a bounded
+workgroup bitmap to filter each batch to the child tile. At 8K the smaller
+grid removed one radix pass. The capacity test forced a 256-pair budget,
+kept the complete GPU sorted draw, and matched its four AOVs for both Exact
+and Adaptive bounds with Metal API and shader validation enabled.
+
+Each profile used the deterministic 1M grid and the same static camera and
+sine translation sequence across the four policies. The two runs each warmed
+eight frames and sampled forty per policy and phase in rotating submission
+order. Every policy used a capacity of 8,001,536 pairs through 4K and
+16,000,000 at 8K. Timing used GPU timestamps with validation and image
+readback disabled. Separate readbacks matched color, depth, `primId` and
+`instanceId` byte for byte across all policies at the static and last moving
+camera of every profile. GPU clocks and power were unpinned.
+
+GPU p95 and p99 are in milliseconds, with ranges across the two runs. With
+forty samples, p99 is the maximum.
+
+| Resolution | Camera | Flat Exact p95 / p99 | Flat Adaptive p95 / p99 | Two-level Exact p95 / p99 | Two-level Adaptive p95 / p99 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1920×1080 | Static | 42.0–42.4 / 42.4–43.0 | 41.1–41.3 / 41.3 | 54.6–54.7 / 55.0–55.4 | 53.1 / 53.1–54.0 |
+| 1920×1080 | Motion | 42.7–42.8 / 43.5–43.8 | 41.4 / 41.8–42.1 | 54.6–54.7 / 55.3–55.7 | 53.0–53.2 / 53.2–53.9 |
+| 2560×1440 | Static | 49.1–49.5 / 49.4–52.5 | 47.0–47.2 / 47.4–47.5 | 63.3–65.1 / 63.6–65.5 | 60.0–60.6 / 60.5–63.9 |
+| 2560×1440 | Motion | 49.0–49.9 / 49.1–50.6 | 46.7–48.3 / 46.9–49.3 | 63.2–64.9 / 63.8–65.4 | 59.8–61.6 / 62.1 |
+| 3840×2160 | Static | 66.9–68.7 / 67.5–70.3 | 61.9–64.3 / 62.1–66.3 | 84.9–87.7 / 87.1–88.2 | 79.4–82.0 / 79.5–82.4 |
+| 3840×2160 | Motion | 66.6–66.7 / 66.8–66.9 | 61.8–61.9 / 62.0–62.4 | 84.9–85.0 / 85.2–86.5 | 79.3–79.4 / 79.6 |
+| 7680×4320 | Static | 197.0–197.9 / 197.0–203.4 | 165.5–165.7 / 166.1–172.0 | 224.1–224.4 / 224.6–224.9 | 190.1–191.1 / 193.4–193.5 |
+| 7680×4320 | Motion | 197.0 / 197.3–198.8 | 165.3–165.5 / 165.6–165.7 | 223.4–224.1 / 224.0–224.6 | 189.6–190.3 / 191.2–195.5 |
+
+The larger bins cut binning time and pair traffic, while traversing their
+coarse lists increased raster time. In the static 8K Adaptive comparison,
+requested pairs fell from 10,298,032 to 4,452,688. The first run's binning p95
+fell from 60.7 ms to 32.2 ms, and raster p95 increased from 88.5 ms to
+142.3 ms. This prototype failed the 4K and 8K tail-latency criteria and
+showed the same regression at 1080p and 1440p. The source patch and sample
+CSVs are local in `build/v018-metal-hierarchical/`. The patch applies to
+`9a40d8c`. Build
+`merlin-metal-gaussian-tests`, run `--hierarchical-overflow` with Metal
+API and shader validation, and use `--hierarchical-tile-scale WIDTH HEIGHT 40`
+for each timing profile.
+
 ## Vulkan 4K Gaussian ID parity — 2026-11-28
 
 Windows Release builds used MSVC 19.51, Vulkan SDK 1.4.350.0 and an NVIDIA
