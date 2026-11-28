@@ -226,9 +226,11 @@ they are not implied to work by the availability of the surrounding adapter.
   uses the selected dome on a scene miss. Windows Vulkan validates screen-space
   refraction of opaque Mesh radiance in conventional, bindless, GPU Scene and
   GPU-driven Forward. Open Chess Set captures show the board through the pawn
-  heads and match between Tier 0 and HgiVulkan on OpenUSD 26.08. Metal
-  implements opaque Mesh refraction with Slang MSL generation and reflection
-  coverage. Native Metal and usdview GPU runs are pending.
+  heads and match between Tier 0 and HgiVulkan on OpenUSD 26.08. Apple M3
+  validates HDR refraction in native Metal direct and GPU Scene draws. The
+  OpenUSD 26.08 Tier 0 and HgiMetal captures match across all 87 Open Chess
+  Set image pairs, including 475 pawn pixels that respond to board emission.
+  See the [Metal evidence](../reports/delivery-history.md#metal-forward-scene-refraction--2026-11-29).
   Thin-walled transmission and volumetric transport remain outside this profile.
 - Custom Vulkan HDR environments have no Metal parity claim.
 - Cross-backend evidence compares center samples; full-image Vulkan/Metal
