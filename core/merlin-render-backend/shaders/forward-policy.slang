@@ -53,6 +53,7 @@ struct MaterialConstants
     // x/y: normal texture and sampler indices in the bindless or argument
     // tables of paths that bind them by index; zw: reserved.
     uint4 normal_map_resource;
+    // SH weight, primary weight, additional count, point-light bit mask.
     float4 light_policy;
     float4 additional_light_directions[7];
     float4 additional_light_colors[7];
@@ -65,6 +66,7 @@ struct MaterialConstants
     uint4 emissive_opacity_texture_resources; // emissive texture/sampler, opacity texture/sampler
     float4 specular_factors; // RGB tint times weight, w dielectric F0
     float4 transmission_factors; // scene-linear RGB tint, w transmission weight
+    float4x4 clip_to_world;
 };
 
 static const float kSurfaceDebugGeometricNormal = 1.0f;
@@ -229,6 +231,7 @@ struct SurfaceGeometry
     float4 tangent;
     float3 bitangent;
     float2 texture_coordinate;
+    float3 world_position;
     bool front_facing;
     bool has_tangent_frame;
 };
@@ -269,6 +272,14 @@ SurfaceGeometry BuildSurfaceGeometry(
     SurfaceGeometry surface;
     surface.front_facing = front_facing;
     surface.texture_coordinate = input.texture_coordinate;
+    surface.world_position = float3(0.0f);
+    if (material.light_policy.w != 0.0f)
+    {
+        float4 clip = float4(input.clip_xyw.xy, input.position.z * input.clip_xyw.z,
+            input.clip_xyw.z);
+        float4 world = mul(material.clip_to_world, clip);
+        surface.world_position = world.xyz / world.w;
+    }
     // Back faces of double-sided surfaces flip Ns_base before any later
     // perturbation; single-sided back faces are culled.
     float facing = front_facing ? 1.0f : -1.0f;
@@ -485,6 +496,18 @@ float ForwardOpacity(float3 linear_rgb)
 }
 
 [ForceInline]
+float4 ResolveForwardPointLight(float4 light, float3 world_position)
+{
+    float3 to_light = light.xyz - world_position;
+    float distance_squared = dot(to_light, to_light);
+    if (distance_squared <= 0.0f || !isfinite(distance_squared))
+        return float4(0.0f, 0.0f, 1.0f, 0.0f);
+    // Bound the inverse-square singularity within 0.001 scene units.
+    return float4(to_light * rsqrt(distance_squared),
+        light.w / max(distance_squared, 1.0e-6f));
+}
+
+[ForceInline]
 float4 ShadeForwardSurface(
     SurfaceGeometry surface,
     MaterialConstants material,
@@ -524,33 +547,40 @@ float4 ShadeForwardSurface(
                 (0.5462742153f * (x * x - y * y));
         light_scale =
             material.light_policy.x * max(light_scale, float3(0.0f, 0.0f, 0.0f));
-        float n_dot_l = max(
-            dot(normal,
-                normalize(material.light_direction_intensity.xyz)),
-            0.0f);
+        uint points = uint(material.light_policy.w);
+        float4 primary = material.light_direction_intensity;
+        if ((points & 1u) != 0u)
+            primary = ResolveForwardPointLight(primary, surface.world_position);
+        else
+            primary.xyz = normalize(primary.xyz);
         light_scale += material.light_color_alpha_cutoff.rgb *
-            (material.light_policy.y * n_dot_l * material.light_direction_intensity.w);
+            (material.light_policy.y * max(dot(normal, primary.xyz), 0.0f) * primary.w);
+        bool has_specular = (draw.feature_mask & kForwardSpecularFlag) != 0u;
+        float alpha = glossy.roughness * glossy.roughness;
+        float3 specular = environment_specular;
+        if (has_specular)
+        {
+            specular += material.light_color_alpha_cutoff.rgb *
+                (material.light_policy.y * primary.w) * ForwardSpecular(normal, glossy.view,
+                    primary.xyz, glossy.f0, glossy.f90, alpha * alpha);
+        }
         for (uint i = 0; i < uint(material.light_policy.z); ++i)
         {
             float4 light = material.additional_light_directions[i];
-            light_scale += material.additional_light_colors[i].rgb *
+            if ((points & (2u << i)) != 0u)
+                light = ResolveForwardPointLight(light, surface.world_position);
+            float3 color = material.additional_light_colors[i].rgb;
+            light_scale += color *
                 (max(dot(normal, light.xyz), 0.0f) * light.w);
-        }
-        if ((draw.feature_mask & kForwardSpecularFlag) != 0u)
-        {
-            float alpha = glossy.roughness * glossy.roughness;
-            float3 specular = environment_specular + material.light_color_alpha_cutoff.rgb *
-                (material.light_policy.y * material.light_direction_intensity.w) *
-                ForwardSpecular(normal, glossy.view,
-                    normalize(material.light_direction_intensity.xyz),
-                    glossy.f0, glossy.f90, alpha * alpha);
-            for (uint i = 0; i < uint(material.light_policy.z); ++i)
+            if (has_specular)
             {
-                float4 light = material.additional_light_directions[i];
-                specular += material.additional_light_colors[i].rgb * light.w *
+                specular += color * light.w *
                     ForwardSpecular(normal, glossy.view, light.xyz,
                         glossy.f0, glossy.f90, alpha * alpha);
             }
+        }
+        if (has_specular)
+        {
             float transmission = material.transmission_factors.w;
             shaded.rgb = (1.0f - glossy.metallic) *
                 (base_color.rgb * light_scale * (1.0f - transmission) +

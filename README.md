@@ -1,13 +1,15 @@
 # Hydra Merlin
 
-**A host-neutral real-time raster renderer for OpenUSD and beyond.**
-
-![MaterialX-shaded Open Chess Set on a garden table reconstructed with 3D Gaussian splats](docs/media/merlin-openchess-garden.gif)
-
-*hdMerlin renders MaterialX-shaded meshes and 3D Gaussian splats together in one scene.*
-
 [![Core CI](https://github.com/animu-sphere/hydra-merlin/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/animu-sphere/hydra-merlin/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/github/license/animu-sphere/hydra-merlin)](LICENSE)
+
+**A host-neutral real-time raster renderer for OpenUSD and beyond.**
+
+<p align="center">
+  <img src="docs/media/merlin-openchess-garden.gif" alt="MaterialX-shaded Open Chess Set on a garden table reconstructed with 3D Gaussian splats">
+</p>
+
+*hdMerlin renders MaterialX-shaded meshes and 3D Gaussian splats together in one scene.*
 
 [Quick start](#quick-start) · [Architecture](#architecture) · [Releases](https://github.com/animu-sphere/hydra-merlin/releases) · [Feedback](#feedback-and-contributing)
 

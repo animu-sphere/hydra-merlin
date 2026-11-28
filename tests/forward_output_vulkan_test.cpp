@@ -106,6 +106,69 @@ int main(int argc, char** argv) try {
   std::cout << mode << ": output transforms, alpha/depth/IDs, repeats and rejection passed\n";
 
   request.forward_lighting.explicit_lights = true;
+  const merlin::render::OutputTransformSettings linear{0, merlin::render::ToneMapping::None};
+  const auto without_lights = render(linear);
+  merlin::LightDescriptor point;
+  point.type = merlin::LightType::Point;
+  point.color = {1, 0, 0};
+  point.transform.values[14] = 1.5F;
+  auto point_handle = world.CreateLight(point);
+  const auto render_lights = [&] {
+    extractor.Apply(world, world.Commit());
+    request.snapshot = extractor.snapshot();
+    const auto result = render(linear);
+    if (result.counters.upload_bytes != result.counters.gpu_scene_upload_bytes ||
+        result.counters.pipeline_creation_count != 0 ||
+        result.depth.pixels != without_lights.depth.pixels ||
+        result.prim_id.pixels != without_lights.prim_id.pixels ||
+        result.instance_id.pixels != without_lights.instance_id.pixels) {
+      throw std::runtime_error("point-light edit changed geometry, IDs or pipelines");
+    }
+    return result;
+  };
+  const auto verify_point = [&](const auto& result, double distance_z, bool mixed) {
+    for (const auto x : {16, 32, 47}) {
+      const double offset_x = (2.0 * x + 1) / 64 - 1;
+      const double distance_squared = offset_x * offset_x + 1.0 / (64 * 64) +
+                                      distance_z * distance_z;
+      const double response = std::max(distance_z, 0.0) / std::pow(distance_squared, 1.5);
+      const auto pixel = 32 * result.color.row_pitch_bytes + x * 4;
+      const auto expected_red = std::lround(255 * material.parameters.base_color.x * response);
+      const auto expected_green = mixed ? std::lround(255 * material.parameters.base_color.y) : 0L;
+      if (std::abs(int(result.color.pixels[pixel]) - expected_red) > 1 ||
+          std::abs(int(result.color.pixels[pixel + 1]) - expected_green) > 1 ||
+          result.color.pixels[pixel + 2] != 0 ||
+          result.color.pixels[pixel + 3] != without_lights.color.pixels[pixel + 3]) {
+        throw std::runtime_error("point-light response disagrees with cosine and inverse-square oracle");
+      }
+    }
+  };
+  const auto near_point = render_lights();
+  verify_point(near_point, 1.0, false);
+  point.transform.values[14] = 2.5F;
+  world.UpdateLight(point_handle, point, merlin::ChangeAspect::Transform);
+  verify_point(render_lights(), 2.0, false);
+  point.transform.values[14] = -0.5F;
+  world.UpdateLight(point_handle, point, merlin::ChangeAspect::Transform);
+  verify_point(render_lights(), -1.0, false);
+  point.transform.values[14] = 1.5F;
+  world.UpdateLight(point_handle, point, merlin::ChangeAspect::Transform);
+  if (render_lights().color.pixels != near_point.color.pixels) {
+    throw std::runtime_error("restoring the point light did not restore its image");
+  }
+  merlin::LightDescriptor green_fill;
+  green_fill.color = {0, 1, 0};
+  const auto directional_handle = world.CreateLight(green_fill);
+  world.Remove(point_handle);
+  point_handle = world.CreateLight(point);
+  verify_point(render_lights(), 1.0, true);
+  world.Remove(point_handle);
+  world.Remove(directional_handle);
+  if (render_lights().color.pixels != without_lights.color.pixels) {
+    throw std::runtime_error("removing direct lights did not restore the unlit image");
+  }
+  std::cout << mode << ": point-light distance, motion and mixed direct lights passed\n";
+
   merlin::tests::VerifyForwardEmission(render, [&](merlin::Vec3 emission) {
     material.parameters.emissive_radiance = emission;
     world.UpdateMaterial(instance.material, material, merlin::ChangeAspect::MaterialParameters);
@@ -248,6 +311,21 @@ int main(int argc, char** argv) try {
 
   const auto reflection_dome = dome;
   request.forward_lighting.dome.reset();
+  point_handle = world.CreateLight(point);
+  const auto near_highlight = render_specular(0.45F);
+  point.transform.values[14] = 2.5F;
+  world.UpdateLight(point_handle, point, merlin::ChangeAspect::Transform);
+  const auto far_highlight = render_specular(0.45F);
+  const auto near_red = int(center(near_highlight)[0]);
+  const auto far_red = int(center(far_highlight)[0]);
+  if (far_red == 0 || std::abs(near_red - 4 * far_red) > 4 ||
+      center(near_highlight)[1] != 0 || center(near_highlight)[2] != 0 ||
+      !same_geometry(near_highlight, far_highlight) ||
+      far_highlight.counters.pipeline_creation_count != 0) {
+    throw std::runtime_error("point-light specular highlight lost its color or falloff");
+  }
+  world.Remove(point_handle);
+
   const auto directional = world.CreateLight({});
   material.parameters.base_color = {0.0F, 0.0F, 0.0F, 0.75F};
   material.parameters.metallic = 0.0F;

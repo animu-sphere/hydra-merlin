@@ -37,7 +37,8 @@ material_fields = [("base_color", 0, 16), ("light_direction_intensity", 16, 16),
                    ("surface_factors", 560, 16), ("scalar_texture_resources", 576, 16),
                    ("clip_to_view_direction", 592, 48), ("specular_environment_scale", 640, 16),
                    ("emissive_radiance", 656, 16), ("emissive_opacity_texture_resources", 672, 16),
-                   ("specular_factors", 688, 16), ("transmission_factors", 704, 16)]
+                   ("specular_factors", 688, 16), ("transmission_factors", 704, 16),
+                   ("clip_to_world", 720, 64)]
 draw_fields = [("model_view_projection", 0, 64), ("normal_matrix_column0", 64, 16),
                ("normal_matrix_column1", 80, 16), ("normal_matrix_column2", 96, 16),
                ("feature_mask", 112, 4), ("prim_id", 116, 4), ("instance_id", 120, 4),
@@ -61,7 +62,7 @@ for stem, entry, stage in [
         assert [f["binding"]["index"] for f in fields] == [0, 1, 2, 3, 4]
         assert [f["type"]["elementCount"] for f in fields] == [3, 3, 4, 2, 4]
     else:
-        constants(parameter(data, source, "material_constants", "constantBuffer", 2), 720, material_fields)
+        constants(parameter(data, source, "material_constants", "constantBuffer", 2), 784, material_fields)
         parameter(data, source, "specular_environment", "shaderResource", 8, "texture")
         outputs = data["entryPoints"][0]["result"]["type"]["fields"]
         assert [f["binding"]["index"] for f in outputs] == [0, 1, 2]

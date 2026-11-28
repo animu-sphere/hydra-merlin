@@ -33,6 +33,7 @@ struct ForwardDirectionalLighting {
     const extraction::FrameSnapshot& snapshot);
 
 struct ForwardLighting {
+  // Direct light XYZ is a direction or a position as indicated by policy.w.
   ForwardDirectionalLighting primary;
   std::array<Vec4, kForwardAdditionalLightCount> additional_directions{};
   std::array<Vec4, kForwardAdditionalLightCount> additional_colors{};
@@ -42,6 +43,7 @@ struct ForwardLighting {
   Vec4 policy{0.15F, 0.85F, 0.0F, 0.0F};
   TextureHandle specular_texture;
   Vec4 specular_environment_scale;
+  Mat4 clip_to_world;
 };
 
 [[nodiscard]] ForwardLighting PrepareForwardLighting(
@@ -107,6 +109,7 @@ template <typename Constants>
           ? 1.0F : 0.0F};
   result.specular_factors = PackForwardSpecularFactors(material.parameters);
   result.transmission_factors = PackForwardTransmissionFactors(material.parameters);
+  result.clip_to_world = lighting.clip_to_world;
   return result;
 }
 

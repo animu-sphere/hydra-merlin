@@ -170,6 +170,7 @@ def _check_forward_lighting(app_controller):
 
     _check_forward_output(app_controller, shader, camera_attr, static, root, ext)
     _check_host_light_switches(app_controller, stage, shader, root, ext, _render_phase)
+    _check_point_light(app_controller, stage, pixels)
 
 
 def _check_host_light_switches(app_controller, stage, shader, root, ext, capture):
@@ -219,6 +220,49 @@ def _check_host_light_switches(app_controller, stage, shader, root, ext, capture
     with open(root + "-light-switches.json", "w", encoding="utf-8") as stream:
         json.dump({"".join(map(str, state)): {"center_rgb": data[0], "background": data[1]}
                    for state, data in samples.items()}, stream, indent=2)
+    light.GetPrim().SetActive(False)
+
+
+def _check_point_light(app_controller, stage, pixels):
+    settings = app_controller._dataModel.viewSettings
+    settings.ambientLightOnly = False
+    settings.domeLightEnabled = False
+    settings.enableSceneLights = True
+
+    def sample(name, expected):
+        phase = f"point-light-{name}"
+        event = _render_phase(app_controller, phase)
+        image, center = pixels(phase)
+        expected_blue = round(255 * expected / (1 + expected))
+        assert center[:2] == [0, 0] and abs(center[2] - expected_blue) <= 1, (phase, center)
+        assert event["validation_messages"] == 0 and event["draw_count"] == 1, phase
+        for field in ("points_fetch_count", "topology_fetch_count", "primvar_fetch_count",
+                      "upload_bytes", "pipeline_creation_count"):
+            assert event[field] == 0, (phase, field, event[field])
+        return image
+
+    baseline = sample("unlit", 0)
+    area = UsdLux.SphereLight.Define(stage, "/ForwardAreaLight")
+    area.CreateIntensityAttr(10.0)
+    UsdGeom.Xformable(area.GetPrim()).AddTranslateOp().Set(Gf.Vec3d(0, 0, 1))
+    assert sample("area-fallback", 0) == baseline
+    area.GetPrim().SetActive(False)
+    light = UsdLux.SphereLight.Define(stage, "/ForwardPointLight")
+    light.CreateTreatAsPointAttr(True)
+    light.CreateColorAttr(Gf.Vec3f(0, 0, 1))
+    light.CreateIntensityAttr(0.8 * math.pi)
+    translate = UsdGeom.Xformable(light.GetPrim()).AddTranslateOp()
+    translate.Set(Gf.Vec3d(0, 0, 1))
+    near = sample("near", 0.4)
+    translate.Set(Gf.Vec3d(0, 0, 2))
+    sample("far", 0.1)
+    light.CreateExposureAttr(1.0)
+    sample("exposed", 0.2)
+    light.GetExposureAttr().Set(0.0)
+    translate.Set(Gf.Vec3d(0, 0, 1))
+    assert sample("restored", 0.4) == near
+    settings.enableSceneLights = False
+    assert sample("disabled", 0) == baseline
 
 
 def _check_forward_output(app_controller, shader, camera_attr, static, root, ext):

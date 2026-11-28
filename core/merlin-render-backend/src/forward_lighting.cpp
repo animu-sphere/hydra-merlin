@@ -4,10 +4,26 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace merlin::render {
 
 namespace {
+
+void ValidateLightEnergy(const extraction::LightRecord& light,
+    const char* operation, const char* kind) {
+  const auto nonnegative_finite = [](float value) {
+    return std::isfinite(value) && value >= 0.0F;
+  };
+  if (!nonnegative_finite(light.intensity) ||
+      !nonnegative_finite(light.color.x) ||
+      !nonnegative_finite(light.color.y) ||
+      !nonnegative_finite(light.color.z)) {
+    throw RendererError(RendererErrorCode::InvalidRequest, operation,
+        std::string(kind) + " light " + std::to_string(light.light) +
+            " requires finite, nonnegative color and intensity.");
+  }
+}
 
 ForwardDirectionalLighting PackDirectionalLight(
     const extraction::LightRecord* selected) {
@@ -15,18 +31,7 @@ ForwardDirectionalLighting PackDirectionalLight(
   if (selected == nullptr) {
     return result;
   }
-  const auto nonnegative_finite = [](float value) {
-    return std::isfinite(value) && value >= 0.0F;
-  };
-  if (!nonnegative_finite(selected->intensity) ||
-      !nonnegative_finite(selected->color.x) ||
-      !nonnegative_finite(selected->color.y) ||
-      !nonnegative_finite(selected->color.z)) {
-    throw RendererError(RendererErrorCode::InvalidRequest,
-        "extract Forward directional lighting",
-        "Directional light " + std::to_string(selected->light) +
-            " requires finite, nonnegative color and intensity.");
-  }
+  ValidateLightEnergy(*selected, "extract Forward directional lighting", "Directional");
   // Normalize in double precision so finite float axes at either end of the
   // range do not overflow/underflow when squared.
   const double x = selected->transform.values[8];
@@ -43,6 +48,73 @@ ForwardDirectionalLighting PackDirectionalLight(
   result.color = selected->color;
   result.light = selected->light;
   return result;
+}
+
+ForwardDirectionalLighting PackPointLight(const extraction::LightRecord& light) {
+  constexpr auto operation = "extract Forward point lighting";
+  ValidateLightEnergy(light, operation, "Point");
+  const auto& transform = light.transform.values;
+  if (!std::isfinite(transform[12]) || !std::isfinite(transform[13]) ||
+      !std::isfinite(transform[14])) {
+    throw RendererError(RendererErrorCode::InvalidRequest, operation,
+        "Point light " + std::to_string(light.light) + " requires a finite position.");
+  }
+  return {{transform[12], transform[13], transform[14], light.intensity},
+      light.color, light.light};
+}
+
+// Invert the frame transform once when positions must be reconstructed in
+// Forward fragments. Pivoting in double precision handles both camera types.
+Mat4 InvertViewProjection(const Mat4& matrix) {
+  const auto invalid = [] {
+    return RendererError(RendererErrorCode::InvalidRequest,
+        "prepare Forward point lighting",
+        "Point lighting requires an invertible view-projection with a finite float inverse.");
+  };
+  std::array<std::array<double, 8>, 4> rows{};
+  for (std::size_t row = 0; row < 4; ++row) {
+    for (std::size_t col = 0; col < 4; ++col) {
+      rows[row][col] = matrix.values[col * 4 + row];
+      if (!std::isfinite(rows[row][col])) {
+        throw invalid();
+      }
+    }
+    rows[row][row + 4] = 1.0;
+  }
+  for (std::size_t col = 0; col < 4; ++col) {
+    const auto pivot = std::max_element(rows.begin() + col, rows.end(),
+        [col](const auto& a, const auto& b) {
+          return std::abs(a[col]) < std::abs(b[col]);
+        });
+    std::iter_swap(rows.begin() + col, pivot);
+    const auto scale = rows[col][col];
+    if (scale == 0.0) {
+      throw invalid();
+    }
+    for (auto& value : rows[col]) {
+      value /= scale;
+    }
+    for (std::size_t row = 0; row < 4; ++row) {
+      if (row == col) {
+        continue;
+      }
+      const auto factor = rows[row][col];
+      for (std::size_t i = 0; i < rows[row].size(); ++i) {
+        rows[row][i] -= factor * rows[col][i];
+      }
+    }
+  }
+  Mat4 inverse;
+  for (std::size_t row = 0; row < 4; ++row) {
+    for (std::size_t col = 0; col < 4; ++col) {
+      const auto value = rows[row][col + 4];
+      if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max()) {
+        throw invalid();
+      }
+      inverse.values[col * 4 + row] = static_cast<float>(value);
+    }
+  }
+  return inverse;
 }
 
 // At a given NDC position, the viewing ray is the intersection of the
@@ -96,8 +168,8 @@ ForwardLighting PrepareForwardLighting(const extraction::FrameSnapshot& snapshot
     const std::array<Vec4, 9>& default_environment,
     const ForwardLightingSettings& settings) {
   ForwardLighting result;
-  result.clip_to_view_direction =
-      ClipToViewDirection(MultiplyForwardMatrices(snapshot.projection, snapshot.view));
+  const auto view_projection = MultiplyForwardMatrices(snapshot.projection, snapshot.view);
+  result.clip_to_view_direction = ClipToViewDirection(view_projection);
   if (!settings.explicit_lights && !settings.dome) {
     result.primary = ExtractForwardDirectionalLighting(snapshot);
     result.environment = default_environment;
@@ -106,26 +178,34 @@ ForwardLighting PrepareForwardLighting(const extraction::FrameSnapshot& snapshot
 
   std::vector<const extraction::LightRecord*> lights;
   for (const auto& light : snapshot.lights) {
-    if (light.type == LightType::Directional) {
+    if (light.type == LightType::Directional || light.type == LightType::Point) {
       lights.push_back(&light);
     }
   }
   const auto count = std::min(lights.size(), kForwardAdditionalLightCount + 1);
   std::partial_sort(lights.begin(), lights.begin() + count, lights.end(),
       [](const auto* a, const auto* b) { return a->light < b->light; });
-  if (count == 0) {
-    result.primary.direction_intensity.w = 0.0F;
-  } else {
-    result.primary = PackDirectionalLight(lights.front());
-    for (std::size_t i = 1; i < count; ++i) {
-      const auto light = PackDirectionalLight(lights[i]);
+  result.primary.direction_intensity.w = 0.0F;
+  unsigned point_mask = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    const bool point = lights[i]->type == LightType::Point;
+    const auto light = point ? PackPointLight(*lights[i]) : PackDirectionalLight(lights[i]);
+    if (point) {
+      point_mask |= 1U << i;
+    }
+    if (i == 0) {
+      result.primary = light;
+    } else {
       result.additional_directions[i - 1] = light.direction_intensity;
       result.additional_colors[i - 1] = {
           light.color.x, light.color.y, light.color.z, 0.0F};
     }
   }
   result.policy = {settings.dome ? 1.0F : 0.0F, 1.0F,
-      count > 0 ? static_cast<float>(count - 1) : 0.0F, 0.0F};
+      count > 0 ? static_cast<float>(count - 1) : 0.0F, static_cast<float>(point_mask)};
+  if (point_mask != 0) {
+    result.clip_to_world = InvertViewProjection(view_projection);
+  }
   if (settings.dome) {
     const auto& dome = *settings.dome;
     result.world_to_environment = dome.world_to_environment;
