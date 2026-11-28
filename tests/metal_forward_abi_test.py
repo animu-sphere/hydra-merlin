@@ -76,6 +76,9 @@ for stem, entry, stage in [
             assert result["type"]["elementType"]["scalarType"] == "float32"
             assert "opaque_scene_color_" not in source and "opaque_scene_depth_" not in source
         else:
+            # These fragment AIR files link into the same metallib.
+            for helper in ("ForwardRayExit", "ForwardOpaqueDepthAt", "SampleForwardOpaqueScene"):
+                assert not re.search(rf"(?m)^(?:float|bool) {helper}_\d+\(", source), (stem, helper)
             parameter(data, source, "opaque_scene_color", "shaderResource", 9, "texture")
             parameter(data, source, "opaque_scene_depth", "shaderResource", 10, "texture")
             assert re.search(r"depth2d<float, access::\w+> opaque_scene_depth_\d+", source)

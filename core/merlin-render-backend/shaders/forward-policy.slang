@@ -629,17 +629,22 @@ float4 ShadeForwardSurface(
 }
 
 #if defined(MERLIN_FORWARD_SCENE_SET) || defined(MERLIN_METAL_OPAQUE_SCENE)
+// Metal links separately compiled Forward entries into one library. Inline
+// the shared ray helpers so the entries do not export duplicate symbols.
+[ForceInline]
 float ForwardRayExit(float plane, float slope, float limit)
 {
     return slope < 0.0f ? min(limit, -plane / slope) : limit;
 }
 
+[ForceInline]
 float ForwardOpaqueDepthAt(float2 position, uint2 extent)
 {
     int2 pixel = clamp(int2(position), int2(0), int2(extent) - 1);
     return opaque_scene_depth.Load(int3(pixel, 0));
 }
 
+[ForceInline]
 bool SampleForwardOpaqueScene(ForwardVertexOutput input, DrawConstants draw,
     float3 direction, out float3 radiance)
 {
