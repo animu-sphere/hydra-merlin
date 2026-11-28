@@ -70,9 +70,6 @@ void RunFixture(merlin::render::Backend& backend, merlin::Vec4 albedo,
   merlin::CameraDescriptor camera;
   const auto camera_handle = world.CreateCamera(camera);
   extractor.SetActiveCamera(camera_handle);
-  merlin::LightDescriptor point;
-  point.type = merlin::LightType::Point;
-  const auto point_handle = world.CreateLight(point);
   bool explicit_lights = false;
   const auto render = [&] {
     extractor.Apply(world, world.Commit());
@@ -89,6 +86,14 @@ void RunFixture(merlin::render::Backend& backend, merlin::Vec4 albedo,
       [&](merlin::render::OutputTransformSettings settings) {
         return Render(backend, extractor.snapshot(), settings);
       }, albedo);
+  merlin::tests::VerifyForwardSpotLights(world, [&] {
+    extractor.Apply(world, world.Commit());
+    return Render(backend, extractor.snapshot(), {0, merlin::render::ToneMapping::None}, true);
+  }, albedo);
+  merlin::LightDescriptor point;
+  point.type = merlin::LightType::Point;
+  const auto point_handle = world.CreateLight(point);
+  extractor.Apply(world, world.Commit());
   const auto render_unlit = [&](merlin::render::OutputTransformSettings settings) {
     return Render(backend, extractor.snapshot(), settings, true);
   };

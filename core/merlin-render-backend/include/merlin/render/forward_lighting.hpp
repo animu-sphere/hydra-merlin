@@ -8,6 +8,7 @@ namespace merlin::render {
 struct ForwardLightingSettings;
 struct ForwardDomeLight;
 inline constexpr std::size_t kForwardAdditionalLightCount = 7;
+inline constexpr std::size_t kForwardDirectLightCount = kForwardAdditionalLightCount + 1;
 
 struct alignas(16) DomeDrawConstants {
   Mat4 clip_to_environment;
@@ -33,7 +34,8 @@ struct ForwardDirectionalLighting {
     const extraction::FrameSnapshot& snapshot);
 
 struct ForwardLighting {
-  // Direct light XYZ is a direction or a position as indicated by policy.w.
+  // Direct light XYZ is a direction or a position as indicated by the
+  // positional light mask in policy.w.
   ForwardDirectionalLighting primary;
   std::array<Vec4, kForwardAdditionalLightCount> additional_directions{};
   std::array<Vec4, kForwardAdditionalLightCount> additional_colors{};
@@ -44,6 +46,10 @@ struct ForwardLighting {
   TextureHandle specular_texture;
   Vec4 specular_environment_scale;
   Mat4 clip_to_world;
+  // XYZ is the axis toward the source. W is the outer angle in radians,
+  // or -1 for a point light. Only read for positional lights.
+  std::array<Vec4, kForwardDirectLightCount> spot_light_cones{};
+  std::array<float, kForwardDirectLightCount> spot_light_inner_angles{};
 };
 
 [[nodiscard]] ForwardLighting PrepareForwardLighting(
@@ -110,6 +116,8 @@ template <typename Constants>
   result.specular_factors = PackForwardSpecularFactors(material.parameters);
   result.transmission_factors = PackForwardTransmissionFactors(material.parameters);
   result.clip_to_world = lighting.clip_to_world;
+  result.spot_light_cones = lighting.spot_light_cones;
+  result.spot_light_inner_angles = lighting.spot_light_inner_angles;
   return result;
 }
 

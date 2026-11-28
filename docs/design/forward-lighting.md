@@ -1,6 +1,6 @@
 # Forward lighting
 
-**Last reviewed:** 2026-11-28
+**Last reviewed:** 2026-11-29
 
 Forward is the image reference for optional shading paths. This document
 defines the Forward lighting contract: direct-light selection, Hydra light
@@ -36,21 +36,29 @@ variants or GPU resource identity.
 
 ## Explicit direct lights
 
-Explicit Forward lighting adds up to eight point and directional lights in
+Explicit Forward lighting adds up to eight directional, point and spot lights in
 stable handle order, with a separate slot for the selected HDR dome. Hydra
 uses explicit lighting, and native requests can set
-`forward_lighting.explicit_lights`. The point-light position is the translation
-of its world transform. Its intensity is the face-on, unit-albedo Lambert
-response at one scene unit from the source.
+`forward_lighting.explicit_lights`. Point and spot positions use their
+world-transform translation. Their intensity is the face-on, unit-albedo
+Lambert response at one scene unit from the source and on the beam axis.
 Each fragment uses the direction toward the source for Lambert and, for
 specular Forward materials, GGX. Both terms have inverse-square falloff.
 The squared-distance denominator has a floor of `1e-6` scene units squared.
 A fragment at the light position receives zero contribution from that light.
 
+A spot emits along transformed local -Z using the same axis normalization
+and fallback as a directional light. The outer half-angle is in `[0, 180]`
+degrees. Softness is clamped to `[0, 1]` and sets the inner angle to
+`outer * (1 - softness)`. A hard cone gives full intensity on and inside the
+outer angle. A soft cone fades from full to zero with cubic smoothstep over
+the angular interval. The cone attenuation multiplies diffuse and GGX energy.
+[OpenUSD ShapingAPI](https://openusd.org/dev/api/class_usd_lux_shaping_a_p_i.html)
+
 The shared shader reconstructs world position from the rasterized clip
 position using the inverse view-projection prepared once per frame when a
-selected point light is present. Selected points with invalid position or
-energy, and a non-invertible view-projection, raise `InvalidRequest`.
+selected positional light is present. Invalid position, energy or spot cone
+parameters, and a non-invertible view-projection, raise `InvalidRequest`.
 
 ## Shared implementation boundary
 
@@ -101,7 +109,7 @@ missing resource or missing UV0 uses the constant. Lighting uses the shared
 surface shading normal after tangent-space normal mapping and the hemisphere
 rule.
 
-Each supported directional source contributes an isotropic GGX lobe with
+Each supported direct source contributes an isotropic GGX lobe with
 correlated Smith visibility and Schlick Fresnel. The view direction comes
 from the world-space viewing ray through the fragment for perspective and
 orthographic cameras. Roughness is bounded to `[0.045, 1]` in the lobe.
@@ -325,16 +333,19 @@ zero and clean Sync does not revise the light. The conversion applies equally
 to authored Hydra distant lights; native Core-authored intensity remains a
 directly specified Lambert response.
 
-### Hydra point lights
+### Hydra point and spot lights
 
 Hydra ingests USD `SphereLight` with `treatAsPoint` enabled. The adapter
 multiplies intensity by `2^exposure`
 and `diffuse`, then divides by pi for the unit-distance Lambert response.
 Radius and `normalize` leave the zero-size conversion unchanged. A sphere
 without the point hint is omitted with `hydra.light.unsupported-sphere`.
-Invalid energy or position uses `hydra.light.invalid-parameters` and retains
-the previous valid light when one exists. See the
-[OpenUSD SphereLight schema](https://openusd.org/release/user_guides/schemas/usdLux/SphereLight.html).
+Cone angle and softness from `ShapingAPI` turn the point source into a spot
+with the same on-axis energy. Active focus and IES settings report
+`hydra.light.unsupported-shaping` and use the supported shape. Invalid energy,
+position or cone values use `hydra.light.invalid-parameters` and retain the
+previous valid light when one exists. A later edit retries the full light.
+[OpenUSD SphereLight schema](https://openusd.org/release/user_guides/schemas/usdLux/SphereLight.html)
 
 ### usdview light controls
 
@@ -411,6 +422,11 @@ or removal, unchanged depth and IDs, and zero geometry uploads or pipeline
 creation during light edits. The usdview lighting fixture checks authored
 point-light motion, exposure edits, area-light fallback, and the Scene Lights
 switch. Presentation comparisons include these captures.
+
+The shared native spot fixture checks hard and soft edges against an angular
+falloff oracle, including a spot in the fifth direct-light slot. The usdview
+fixture checks authored softness, rotation, invalid-angle recovery and Scene
+Lights, and includes those captures in the presentation comparison.
 
 The Vulkan output fixture also lights a metallic patch with a small HDR
 emitter in an otherwise black dome. All four Forward paths check the mirror

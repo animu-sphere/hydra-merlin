@@ -12,11 +12,12 @@
 #include <merlin/core/shader_contract.hpp>
 #include <merlin/core/types.hpp>
 #include <merlin/extraction/frame_snapshot.hpp>
+#include <merlin/render/forward_lighting.hpp>
 #include <merlin/render/gpu_driven.hpp>
 
 namespace merlin::vulkan::shader_abi {
 
-inline constexpr std::uint32_t kVersion = 25;
+inline constexpr std::uint32_t kVersion = 26;
 inline constexpr std::uint32_t kArtifactSchemaVersion = 2;
 
 // Derived rather than spelled out so a schema bump cannot leave the runtime
@@ -60,6 +61,8 @@ struct alignas(16) MaterialConstants {
   Vec4 specular_factors;
   Vec4 transmission_factors;
   Mat4 clip_to_world;
+  std::array<Vec4, render::kForwardDirectLightCount> spot_light_cones;
+  std::array<float, render::kForwardDirectLightCount> spot_light_inner_angles;
 };
 
 // Table-backed Forward keeps indexed submission on the CPU while selecting a
@@ -485,13 +488,15 @@ static_assert(offsetof(DrawConstants, feature_mask) == 112);
 static_assert(offsetof(DrawConstants, prim_id) == 116);
 static_assert(offsetof(DrawConstants, instance_id) == 120);
 static_assert(offsetof(DrawConstants, texture_index) == 124);
-static_assert(sizeof(MaterialConstants) == 784);
+static_assert(sizeof(MaterialConstants) == 944);
 static_assert(offsetof(MaterialConstants, specular_environment_scale) == 640);
 static_assert(offsetof(MaterialConstants, emissive_radiance) == 656);
 static_assert(offsetof(MaterialConstants, emissive_opacity_texture_resources) == 672);
 static_assert(offsetof(MaterialConstants, specular_factors) == 688);
 static_assert(offsetof(MaterialConstants, transmission_factors) == 704);
 static_assert(offsetof(MaterialConstants, clip_to_world) == 720);
+static_assert(offsetof(MaterialConstants, spot_light_cones) == 784);
+static_assert(offsetof(MaterialConstants, spot_light_inner_angles) == 912);
 static_assert(alignof(MaterialConstants) == 16);
 static_assert(offsetof(MaterialConstants, base_color) == 0);
 static_assert(offsetof(MaterialConstants, light_direction_intensity) == 16);

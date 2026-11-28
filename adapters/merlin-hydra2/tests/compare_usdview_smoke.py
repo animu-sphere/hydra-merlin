@@ -44,6 +44,8 @@ LIGHT_SWITCH_PHASES = tuple(f"light-switches-{i:03b}" for i in range(8)) + (
     "light-switches-dome-hidden", "light-switches-dome-restored")
 POINT_LIGHT_PHASES = tuple(f"point-light-{name}" for name in (
     "unlit", "area-fallback", "near", "far", "exposed", "restored", "disabled"))
+SPOT_LIGHT_PHASES = tuple(f"spot-light-{name}" for name in (
+    "hard-edge", "soft-edge", "invalid-angle", "rotated-away", "restored", "disabled"))
 MOTION_PHASES = tuple(
     f"motion-{albedo}-{output}-{light}-{leg}-{index:02d}"
     for albedo in ("color", "white")
@@ -338,7 +340,7 @@ def main() -> None:
             for phase in report["phases"]:
                 if phase["upload_bytes"] or phase["pipeline_creation_count"]:
                     raise ValueError(f"output edit rebuilt resources in {directory}")
-        phases += OUTPUT_PHASES + LIGHT_SWITCH_PHASES + POINT_LIGHT_PHASES
+        phases += OUTPUT_PHASES + LIGHT_SWITCH_PHASES + POINT_LIGHT_PHASES + SPOT_LIGHT_PHASES
 
     images = [
         compare_image(
