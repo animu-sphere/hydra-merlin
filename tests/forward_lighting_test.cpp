@@ -155,7 +155,8 @@ void ExplicitPointLights() {
   snapshot.view.values[12] = -5.0F;
   snapshot.projection.values = {2, 0, 0, 0, 0, -3, 0, 0,
       0, 0, -1, -1, 0, 0, -0.25F, 0};
-  const ForwardLightingSettings explicit_lights{true};
+  ForwardLightingSettings explicit_lights;
+  explicit_lights.explicit_lights = true;
   const auto prepared = PrepareForwardLighting(snapshot, {}, explicit_lights);
   assert(prepared.primary.light == point.value());
   assert(prepared.primary.direction_intensity.x == 3.0F);
