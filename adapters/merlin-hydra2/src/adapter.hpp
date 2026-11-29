@@ -36,6 +36,7 @@ PXR_NAMESPACE_OPEN_SCOPE
   ((gpuDrivenGaussianEnabled, "merlin:gpuDrivenGaussian:enabled"))      \
   ((gpuDrivenGaussianTiled, "merlin:gpuDrivenGaussian:tiled"))          \
   ((gpuDrivenGaussianAdaptiveBounds, "merlin:gpuDrivenGaussian:adaptiveBounds")) \
+  ((gpuDrivenGaussianHighResolutionTiles, "merlin:gpuDrivenGaussian:highResolutionTiles")) \
   ((gpuDrivenGaussianTilePairCapacity, "merlin:gpuDrivenGaussian:tilePairCapacity")) \
   ((exposureEv, "merlin:exposureEv"))                                   \
   ((toneMapping, "merlin:toneMapping"))                                 \

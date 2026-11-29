@@ -222,12 +222,29 @@ PSNR, SSIM, maximum error and temporal-flicker tolerances.
 
 ### High-resolution hierarchical tiles
 
-Classify a coarse grid into empty, light, and heavy tiles; render light tiles
-directly and subdivide heavy tiles for local pair generation and segmented or
-local sorting. Begin with a fixed two-level design, bounded workgroup storage,
-overflow fallback, dynamic heavy-tile queues, and 1080p/1440p/4K/8K profiles.
-Choose flat versus hierarchical scheduling from measured p95/p99 benefit; do
-not impose high-resolution hierarchy on small viewports where it regresses.
+Metal GPU tile raster can opt into direct child lists for a 7680×4320 render
+target and a 16,000,000-pair capacity after 256-pair alignment. Flat scheduling
+is the default and handles other profiles or unavailable direct pipelines or
+scratch. Both schedules use the requested Exact or Adaptive bounds.
+
+Direct scheduling bins the GPU-sorted records into 32×32 coarse bins. The
+stable radix sort uses the bin ID as its key and preserves depth order.
+Each coarse pair carries a mask for its four 16×16 children. One SIMD group
+per child compacts that child's record indices in stable order into the
+inactive radix buffer. The same 16×16 raster code composites the child list.
+At 8K the coarse grid needs two tile-ID radix passes and the flat grid needs three.
+[HgiMetal timing and image evidence](../reports/delivery-history.md#hgimetal-8k-gaussian-tile-scheduling-selector--2026-11-29)
+
+Frame telemetry reports `gaussian_gpu_tile_schedule` (`none`, `flat`, or
+`direct-child-lists`) and `gaussian_gpu_tile_overflow_reason`. The latter is
+`none` when the budget fits, `flat-pairs` or `coarse-pairs` when the schedule
+exceeds its pair or per-record limit, `padded-spans` when four reserved child
+slots per coarse pair would exceed the inactive buffer's three slots per
+allocated pair, or `child-pairs` when the logical child entries exceed the
+pair budget. These checks run in that order. Requested and rejected pair
+counters refer to the selected grid. The logical child count is reported
+separately when compaction runs. Overflow bypasses tile raster on the GPU
+and preserves the full indirect draw from the GPU-sorted stream.
 
 ### Temporal Gaussian reuse
 

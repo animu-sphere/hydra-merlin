@@ -84,6 +84,18 @@ against OpenUSD 26.08. With `MERLIN_PXR_ROOT` and `MERLIN_PYTHON` set,
 the install-tree benchmark runner and scene fixtures from the previous
 [HgiMetal validation](#hgimetal-direct-gaussian-child-list-validation--2026-11-29).
 
+The integrated Hydra setting passed the install-tree selector check on Apple
+M3. Leica selected direct at 8K when 15,999,999 pairs rounded up to 16,000,000
+and stayed flat at 4K with 16,000,000 pairs or 8K with 262,144 pairs. The 1M
+grid stayed flat at its default 8K budget, and the Horned Lizard sample
+selected direct at 8K with 16,000,000 pairs. Default and opt-in viewport
+RGBA8 matched at three poses per capture in each bounds mode. Metal API and
+shader validation also confirmed all three direct overflow reasons, the
+preserved sorted draw, and flat scratch reuse after a direct allocation
+exceeded the budget. The install-tree runner accepts
+`MERLIN_GAUSSIAN_EXPECT_TILE_SCHEDULE` for the selector check.
+[Host verification runner](../../tests/run_gaussian_host_benchmark.cmake)
+
 ## HgiMetal direct Gaussian child-list validation — 2026-11-29
 
 The Release capture used `5951064` with the direct child-list prototype and

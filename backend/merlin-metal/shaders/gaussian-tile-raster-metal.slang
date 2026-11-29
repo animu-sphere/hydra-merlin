@@ -21,6 +21,14 @@
 #include "../../../core/merlin-render-backend/shaders/gaussian-tile-abi.slang"
 
 static const uint kGaussianTileRasterBatch = kGaussianTileSize * kGaussianTileSize;
+static const uint kGaussianChildPairCount = 15u;
+static const uint kGaussianTileOverflowReason = 16u;
+static const uint kGaussianChildWaveSize = 32u;
+// Matches merlin::render::GaussianTileOverflowReason.
+static const uint kTileOverflowFlatPairs = 1u;
+static const uint kTileOverflowCoarsePairs = 2u;
+static const uint kTileOverflowChildPairs = 3u;
+static const uint kTileOverflowPaddedSpans = 4u;
 
 // VkDrawIndirectCommand words of the sorted-stream draw.
 static const uint kGaussianRasterDrawInstanceCount = 1u;
@@ -38,8 +46,8 @@ struct GaussianTileRasterConstants
     // Word offset of the tile ranges inside the control buffer.
     uint ranges_offset;
     uint pair_capacity;
-    uint padding0;
-    uint padding1;
+    uint child_ranges_offset;
+    uint padding;
 };
 
 [[vk::binding(8, 0)]] ConstantBuffer<GaussianTileRasterConstants> gaussian_tile_raster_constants : register(b8);
@@ -52,6 +60,7 @@ struct GaussianTileRasterConstants
 [[vk::binding(5, 0)]] [format("r32ui")] RWTexture2D<uint> gaussian_tile_raster_prim_id : register(u5);
 [[vk::binding(6, 0)]] [format("r32ui")] RWTexture2D<uint> gaussian_tile_raster_instance_id : register(u6);
 [[vk::binding(7, 0)]] Texture2D<float> gaussian_tile_raster_depth : register(t7);
+[[vk::binding(9, 0)]] RWStructuredBuffer<uint> gaussian_tile_child_pairs : register(u9);
 
 // Read the packed 64-byte Metal prepared record instead of aligned float3.
 [ForceInline]
@@ -87,15 +96,49 @@ groupshared float4 gs_tile_raster_radiance[kGaussianTileRasterBatch];
 groupshared uint2 gs_tile_raster_ids[kGaussianTileRasterBatch];
 groupshared uint gs_tile_raster_done_count;
 
+[ForceInline]
+bool BinPairsFit()
+{
+    return gaussian_tile_raster_control[kGaussianTileRequestedPairCount] <=
+            gaussian_tile_raster_constants.pair_capacity &&
+        gaussian_tile_raster_control[kGaussianTileClampedRecordCount] == 0u;
+}
+
+[ForceInline]
+bool PaddedChildSpansFit()
+{
+    // The inactive radix buffer has three uint slots per allocated pair.
+    // The four child strides each reserve a slot per occupied coarse pair.
+    return gaussian_tile_raster_control[kGaussianTileRequestedPairCount] <=
+        3u * gaussian_tile_raster_constants.pair_capacity / 4u;
+}
+
 // One thread decides for the frame. The unmodified count stays in the tile
 // control buffer when the indirect draw is skipped.
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void gaussian_tile_raster_select()
 {
-    bool complete = gaussian_tile_raster_control[kGaussianTileRequestedPairCount] <=
-            gaussian_tile_raster_constants.pair_capacity &&
-        gaussian_tile_raster_control[kGaussianTileClampedRecordCount] == 0u;
+    bool direct = gaussian_tile_raster_constants.child_ranges_offset != 0u;
+    uint overflow = 0u;
+    if (!BinPairsFit())
+    {
+        overflow = direct ? kTileOverflowCoarsePairs : kTileOverflowFlatPairs;
+    }
+    else if (direct)
+    {
+        if (!PaddedChildSpansFit())
+        {
+            overflow = kTileOverflowPaddedSpans;
+        }
+        else if (gaussian_tile_raster_control[kGaussianChildPairCount] >
+                 gaussian_tile_raster_constants.pair_capacity)
+        {
+            overflow = kTileOverflowChildPairs;
+        }
+    }
+    gaussian_tile_raster_control[kGaussianTileOverflowReason] = overflow;
+    bool complete = overflow == 0u;
     gaussian_tile_raster_control[kGaussianTileRasterSelected] = complete ? 1u : 0u;
     if (complete)
     {
@@ -104,18 +147,76 @@ void gaussian_tile_raster_select()
 }
 
 [shader("compute")]
-[numthreads(16, 16, 1)]
-void gaussian_tile_raster(uint3 group_id : SV_GroupID,
-                          uint3 group_thread_id : SV_GroupThreadID,
-                          uint group_index : SV_GroupIndex)
+[numthreads(128, 1, 1)]
+void gaussian_tile_compact_children(uint3 group_id : SV_GroupID, uint group_index : SV_GroupIndex)
+{
+    uint tile = group_id.x;
+    if (!BinPairsFit() || !PaddedChildSpansFit())
+    {
+        return;
+    }
+    uint range = gaussian_tile_raster_constants.ranges_offset + 2u * tile;
+    uint begin = gaussian_tile_raster_control[range];
+    uint end = gaussian_tile_raster_control[range + 1u];
+    if (begin >= end)
+    {
+        return;
+    }
+    // One SIMD group per child. Each child has room for the entire parent
+    // span. Its occupied prefix contains only matching records in sort order.
+    uint child = group_index / kGaussianChildWaveSize;
+    uint child_mask = 1u << child;
+    uint lane = WaveGetLaneIndex();
+    uint start = 4u * begin + child * (end - begin);
+    uint destination = start;
+    for (uint batch = begin; batch < end; batch += kGaussianChildWaveSize)
+    {
+        uint pair_index = batch + lane;
+        GaussianSortElement pair = {};
+        if (pair_index < end)
+        {
+            pair = gaussian_tile_raster_pairs[pair_index];
+        }
+        bool matches = (pair.key_high & child_mask) != 0u;
+        uint contribution = matches ? 1u : 0u;
+        uint offset = WavePrefixSum(contribution);
+        if (matches)
+        {
+            gaussian_tile_child_pairs[destination + offset] = pair.value;
+        }
+        destination += WaveActiveSum(contribution);
+    }
+    if (lane == 0u)
+    {
+        uint child_range = gaussian_tile_raster_constants.child_ranges_offset + 2u * (4u * tile + child);
+        gaussian_tile_raster_control[child_range] = start;
+        gaussian_tile_raster_control[child_range + 1u] = destination;
+        if (destination != start)
+        {
+            InterlockedAdd(gaussian_tile_raster_control[kGaussianChildPairCount], destination - start);
+        }
+    }
+}
+
+[ForceInline]
+void RasterTile(uint3 group_id, uint3 group_thread_id, uint group_index,
+                bool hierarchical)
 {
     // Both exits are uniform across the workgroup, ahead of any barrier.
     if (gaussian_tile_raster_control[kGaussianTileRasterSelected] == 0u)
     {
         return;
     }
-    uint tile = group_id.y * gaussian_tile_raster_constants.tile_count_x + group_id.x;
+    uint tile_count_x = gaussian_tile_raster_constants.tile_count_x;
+    uint tile = group_id.y * tile_count_x + group_id.x;
     uint range = gaussian_tile_raster_constants.ranges_offset + 2u * tile;
+    if (hierarchical)
+    {
+        uint2 parent = group_id.xy / 2u;
+        tile = parent.y * tile_count_x + parent.x;
+        uint child = 2u * (group_id.y % 2u) + (group_id.x % 2u);
+        range = gaussian_tile_raster_constants.child_ranges_offset + 2u * (4u * tile + child);
+    }
     uint begin = gaussian_tile_raster_control[range];
     uint end = gaussian_tile_raster_control[range + 1u];
     if (begin >= end)
@@ -153,21 +254,21 @@ void gaussian_tile_raster(uint3 group_id : SV_GroupID,
         }
         if (group_index < count)
         {
-            GaussianPreparedRecord source = LoadTileRasterRecord(
-                gaussian_tile_raster_pairs[cursor - 1u - group_index].value);
+            uint pair_index = cursor - 1u - group_index;
+            uint record_index = hierarchical ? gaussian_tile_child_pairs[pair_index] :
+                gaussian_tile_raster_pairs[pair_index].value;
+            GaussianPreparedRecord source = LoadTileRasterRecord(record_index);
             gs_tile_raster_bounds[group_index] = float4(source.center_pixels,
                 source.radius_pixels, source.depth);
-            gs_tile_raster_shape[group_index] = float4(source.inverse_conic,
-                source.opacity);
+            gs_tile_raster_shape[group_index] = float4(source.inverse_conic, source.opacity);
             gs_tile_raster_radiance[group_index] = float4(source.radiance, 0.0f);
-            gs_tile_raster_ids[group_index] = uint2(source.resource_id_low,
-                source.particle_id);
+            gs_tile_raster_ids[group_index] = uint2(source.resource_id_low, source.particle_id);
         }
         GroupMemoryBarrierWithGroupSync();
 
-        for (uint i = 0u; i < count && !done; ++i)
+        for (uint record = 0u; record < count && !done; ++record)
         {
-            float4 bounds = gs_tile_raster_bounds[i];
+            float4 bounds = gs_tile_raster_bounds[record];
             float2 delta = float2(sample_pixels.x - bounds.x,
                 float(gaussian_tile_raster_constants.viewport_height) - sample_pixels.y - bounds.y);
             // The procedural quad covers only the conservative square, and
@@ -177,7 +278,7 @@ void gaussian_tile_raster(uint3 group_id : SV_GroupID,
             {
                 continue;
             }
-            float4 shape = gs_tile_raster_shape[i];
+            float4 shape = gs_tile_raster_shape[record];
             float2 conic_delta = float2(
                 shape.x * delta.x + shape.y * delta.y,
                 shape.y * delta.x + shape.z * delta.y);
@@ -193,12 +294,12 @@ void gaussian_tile_raster(uint3 group_id : SV_GroupID,
             }
             // UNorm blending clamps source values before it blends.
             alpha = saturate(alpha);
-            color += transmittance * alpha * saturate(gs_tile_raster_radiance[i].xyz);
+            color += transmittance * alpha * saturate(gs_tile_raster_radiance[record].xyz);
             transmittance *= 1.0f - alpha;
             if (!identified)
             {
                 identified = true;
-                uint2 ids = gs_tile_raster_ids[i];
+                uint2 ids = gs_tile_raster_ids[record];
                 prim_id = ids.x;
                 instance_id = ids.y;
             }
@@ -235,4 +336,22 @@ void gaussian_tile_raster(uint3 group_id : SV_GroupID,
         gaussian_tile_raster_prim_id[pixel] = prim_id;
         gaussian_tile_raster_instance_id[pixel] = instance_id;
     }
+}
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void gaussian_tile_raster(uint3 group_id : SV_GroupID,
+                          uint3 group_thread_id : SV_GroupThreadID,
+                          uint group_index : SV_GroupIndex)
+{
+    RasterTile(group_id, group_thread_id, group_index, false);
+}
+
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void gaussian_tile_raster_hierarchical(uint3 group_id : SV_GroupID,
+                                       uint3 group_thread_id : SV_GroupThreadID,
+                                       uint group_index : SV_GroupIndex)
+{
+    RasterTile(group_id, group_thread_id, group_index, true);
 }

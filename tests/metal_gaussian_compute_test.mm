@@ -1,7 +1,11 @@
+#include "gaussian_adaptive_fixture.hpp"
+
 #include "../backend/merlin-metal/src/gaussian_execution.hpp"
 #include "../backend/merlin-metal/src/gaussian_raster_abi.hpp"
 #include "../backend/merlin-metal/src/gaussian_residency.hpp"
+#include <merlin/core/render_world.hpp>
 #include <merlin/extraction/gaussian_preparation.hpp>
+#include <merlin/extraction/scene_extractor.hpp>
 #include <merlin/metal/backend.hpp>
 
 #import <Metal/Metal.h>
@@ -532,6 +536,106 @@ FrameSnapshot RasterFixture(std::uint32_t count) {
   snapshot.gaussians.assign({record});
   return snapshot;
 }
+
+void CheckDirectChildLists(id<MTLDevice> device, id<MTLCommandQueue> queue,
+    id<MTLLibrary> library) {
+  using namespace merlin;
+  using metal::GaussianExecution;
+  using Scheduling = GaussianExecution::TileScheduling;
+  using Reason = render::GaussianTileOverflowReason;
+  struct Fixture {
+    Reason reason;
+    std::uint32_t particles;
+    bool one_child;
+  };
+  constexpr std::array fixtures{
+      Fixture{Reason::None, 16, false},
+      Fixture{Reason::CoarsePairs, 300, false},
+      Fixture{Reason::ChildPairs, 128, false},
+      Fixture{Reason::PaddedSpans, 200, true},
+  };
+  metal::GaussianResidency residency(device, 1024 * 1024);
+  GaussianExecution execution(device, library, 1024 * 1024);
+  for (const auto& fixture : fixtures) {
+    RenderWorld world;
+    extraction::SceneExtractor extractor;
+    auto gaussian = test::SaturatingGaussianFixture(fixture.particles);
+    if (fixture.one_child) {
+      for (auto& position : gaussian.positions) {
+        position.x = -0.55F;
+        position.y = 0.55F;
+      }
+      gaussian.covariances.assign(fixture.particles,
+          {0.000004F, 0, 0, 0.000004F, 0, 0.000001F});
+    }
+    world.CreateGaussian(std::move(gaussian));
+    extractor.Apply(world, world.Commit());
+    const auto snapshot = extractor.snapshot();
+    const auto extent = fixture.one_child ? 32u : 17u;
+    for (const bool adaptive : {false, true}) {
+      auto command = [queue commandBuffer];
+      auto attributes = residency.Prepare(*snapshot);
+      residency.Encode(attributes, command);
+      const auto frame = execution.Encode(attributes, snapshot->view, snapshot->projection,
+          extent, extent, command, false, true, nil, true, 256, adaptive, Scheduling::Direct);
+      Require(frame->child_pairs != nil, "Direct child schedule was not selected");
+      auto draw = Buffer(device, sizeof(MTLDrawPrimitivesIndirectArguments));
+      auto tile = Buffer(device, kTileControlWordCount * sizeof(std::uint32_t));
+      auto blit = [command blitCommandEncoder];
+      [blit copyFromBuffer:frame->scratch->draw sourceOffset:0
+                  toBuffer:draw destinationOffset:0 size:draw.length];
+      [blit copyFromBuffer:frame->scratch->tile_control sourceOffset:0
+                  toBuffer:tile destinationOffset:0 size:tile.length];
+      [blit endEncoding];
+      [command commit];
+      [command waitUntilCompleted];
+      if (command.status != MTLCommandBufferStatusCompleted)
+        throw std::runtime_error(command.error.localizedDescription.UTF8String);
+
+      const auto* words = static_cast<const std::uint32_t*>(tile.contents);
+      const auto visible = fixture.particles - adaptive;
+      const auto& args = *static_cast<const MTLDrawPrimitivesIndirectArguments*>(draw.contents);
+      Require(words[kTileOverflowReasonWord] == static_cast<std::uint32_t>(fixture.reason),
+          "Direct child schedule reported the wrong overflow reason");
+      Require(words[0] == visible && words[4] == 0 && words[5] == 0 && words[6] == 0,
+          "Coarse pairs changed record identity or sort order");
+      if (fixture.reason == Reason::None) {
+        Require(words[kTileChildPairCountWord] == 4 * visible && words[10] == 1 &&
+                    args.instanceCount == 0, "Direct child compaction did not select tiled raster");
+      } else {
+        Require(words[10] == 0 && args.vertexCount == 6 && args.instanceCount == visible &&
+                    args.vertexStart == 0 && args.baseInstance == 0,
+            "Direct child overflow changed the complete GPU sorted draw");
+      }
+    }
+  }
+
+  // At 17x17 the direct layout needs two more control words than flat.
+  const auto snapshot = RasterFixture(3);
+  const auto encode = [&](GaussianExecution& target, Scheduling scheduling) {
+    auto command = [queue commandBuffer];
+    auto attributes = residency.Prepare(snapshot);
+    residency.Encode(attributes, command);
+    const auto frame = target.Encode(attributes, snapshot.view, snapshot.projection,
+        17, 17, command, false, true, nil, true, 256, false, scheduling);
+    [command commit];
+    [command waitUntilCompleted];
+    Require(command.status == MTLCommandBufferStatusCompleted, "Tile scratch test failed on the GPU");
+    return frame;
+  };
+  GaussianExecution probe(device, library, 1024 * 1024);
+  const auto flat = encode(probe, Scheduling::Flat);
+  GaussianExecution limited(device, library, flat->scratch->bytes);
+  auto fallback = encode(limited, Scheduling::Direct);
+  Require(fallback->tiled && fallback->child_pairs == nil &&
+              limited.live_bytes() == flat->scratch->bytes,
+      "Direct scratch exhaustion did not recover to flat tiling");
+  fallback.reset();
+  const auto reused = encode(limited, Scheduling::Direct);
+  Require(reused->tiled && reused->child_pairs == nil && reused->allocation_count == 0,
+      "A repeated direct scratch fallback discarded the reusable flat lease");
+}
+
 template <typename Function>
 void Reject(Function function, merlin::render::RendererErrorCode code,
     std::source_location location = std::source_location::current()) {
@@ -762,6 +866,7 @@ int main(int argc, char** argv) {
       if ([device supportsFamily:MTLGPUFamilyApple3]) {
         CheckTilePipelines(device, library);
         CheckTileBinning(device, queue, library);
+        CheckDirectChildLists(device, queue, library);
       }
       merlin::metal::GaussianExecution execution(device, library, 64 * 1024 * 1024);
       const Kernels kernels{execution,

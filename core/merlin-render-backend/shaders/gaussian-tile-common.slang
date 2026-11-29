@@ -74,7 +74,25 @@ bool TileBounds(GaussianPreparedRecord record, bool adaptive, out GaussianTileRe
 [ForceInline]
 uint TilePairCount(GaussianTileRect rect)
 {
-    return (rect.x1 - rect.x0 + 1u) * (rect.y1 - rect.y0 + 1u);
+    uint shift = TileBinShift();
+    return ((rect.x1 >> shift) - (rect.x0 >> shift) + 1u) *
+        ((rect.y1 >> shift) - (rect.y0 >> shift) + 1u);
+}
+
+// A coarse bin contains a 2x2 group of fine tiles. Store their overlap in
+// the unused high half of the sort key. The stable bin sort reads only key_low.
+[ForceInline]
+uint TileChildMask(GaussianTileRect rect, uint x, uint y)
+{
+    if (TileBinShift() == 0u)
+    {
+        return 0u;
+    }
+    uint left = (2u * x >= rect.x0) ? 1u : 0u;
+    uint right = (2u * x + 1u <= rect.x1) ? 2u : 0u;
+    uint top = (2u * y >= rect.y0) ? (left | right) : 0u;
+    uint bottom = (2u * y + 1u <= rect.y1) ? (left | right) << 2u : 0u;
+    return top | bottom;
 }
 
 // Must match shader_abi::GaussianSortMix and GaussianTilePairHash.
@@ -170,9 +188,10 @@ void gaussian_tile_emit(uint3 dispatch_thread_id : SV_DispatchThreadID)
     }
     uint position = gaussian_tile_control[gaussian_tile_constants.offsets_offset + index];
     uint remaining = gaussian_tile_constants.record_pair_limit;
-    for (uint y = rect.y0; y <= rect.y1; ++y)
+    uint shift = TileBinShift();
+    for (uint y = rect.y0 >> shift; y <= (rect.y1 >> shift); ++y)
     {
-        for (uint x = rect.x0; x <= rect.x1; ++x)
+        for (uint x = rect.x0 >> shift; x <= (rect.x1 >> shift); ++x)
         {
             if (remaining == 0u || position >= gaussian_tile_constants.pair_capacity)
             {
@@ -181,7 +200,7 @@ void gaussian_tile_emit(uint3 dispatch_thread_id : SV_DispatchThreadID)
             --remaining;
             GaussianSortElement pair;
             pair.key_low = y * gaussian_tile_constants.tile_count_x + x;
-            pair.key_high = 0u;
+            pair.key_high = TileChildMask(rect, x, y);
             pair.value = index;
             gaussian_tile_destination[position] = pair;
             ++position;
@@ -242,20 +261,24 @@ void gaussian_tile_verify(uint3 dispatch_thread_id : SV_DispatchThreadID)
         }
     }
     uint tile = pair.key_low;
-    bool matches = pair.key_high == 0u &&
-        tile < gaussian_tile_constants.tile_count_x * gaussian_tile_constants.tile_count_y &&
+    bool matches = tile < gaussian_tile_constants.tile_count_x * gaussian_tile_constants.tile_count_y &&
         pair.value < gaussian_tile_control[kGaussianTileRecordCount];
     if (matches)
     {
         GaussianTileRect rect;
         uint tile_x = tile % gaussian_tile_constants.tile_count_x;
         uint tile_y = tile / gaussian_tile_constants.tile_count_x;
+        uint shift = TileBinShift();
         matches = TileBounds(LoadTilePreparedRecord(pair.value),
-                gaussian_tile_constants.adaptive_bounds != 0u, rect) &&
-            tile_x >= rect.x0 && tile_x <= rect.x1 &&
-            tile_y >= rect.y0 && tile_y <= rect.y1 &&
-            (tile_y - rect.y0) * (rect.x1 - rect.x0 + 1u) + (tile_x - rect.x0) <
-                gaussian_tile_constants.record_pair_limit;
+            gaussian_tile_constants.adaptive_bounds != 0u, rect);
+        uint x0 = rect.x0 >> shift;
+        uint x1 = rect.x1 >> shift;
+        uint y0 = rect.y0 >> shift;
+        matches = matches && tile_x >= x0 && tile_x <= x1 &&
+            tile_y >= y0 && tile_y <= (rect.y1 >> shift) &&
+            (tile_y - y0) * (x1 - x0 + 1u) + (tile_x - x0) <
+                gaussian_tile_constants.record_pair_limit &&
+            pair.key_high == TileChildMask(rect, tile_x, tile_y);
     }
     if (!matches)
     {

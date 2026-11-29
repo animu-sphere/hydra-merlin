@@ -287,6 +287,16 @@ void GaussianExecution::CreatePipelines(id<MTLLibrary> library) {
       throw;
     tile_raster_ = nil;
   }
+  try {
+    tile_compact_children_ = GaussianComputePipeline(device_, library, @"gaussian_tile_compact_children", 128);
+    if (tile_compact_children_.threadExecutionWidth == 32)
+      tile_hierarchical_raster_ = GaussianComputePipeline(device_, library, @"gaussian_tile_raster_hierarchical");
+  } catch (const render::RendererError& error) {
+    if (error.code() != render::RendererErrorCode::Unsupported &&
+        error.code() != render::RendererErrorCode::BackendFailure)
+      throw;
+    tile_hierarchical_raster_ = nil;
+  }
 }
 
 } // namespace merlin::metal

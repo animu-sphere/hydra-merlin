@@ -30,6 +30,9 @@ class GaussianExecution {
   };
 
 public:
+  // Direct lets native tests exercise small fixtures with a bounded pair budget.
+  enum class TileScheduling { Flat, Measured, Direct };
+
   struct Scratch {
     Scratch() = default;
     Scratch(const Scratch&) = delete;
@@ -67,6 +70,7 @@ public:
     bool tiled{};
     gaussian_compute::TileRasterConstants tile_raster{};
     id<MTLBuffer> grouped_pairs = nil;
+    id<MTLBuffer> child_pairs = nil;
     // Eight radix passes leave the sorted elements in scratch->sort[1].
   };
 
@@ -85,7 +89,8 @@ public:
       const Mat4& view, const Mat4& projection, std::uint32_t width, std::uint32_t height,
       id<MTLCommandBuffer> command, bool device_count = false, bool validate = false,
       id<MTLCounterSampleBuffer> timestamps = nil, bool tiled = false,
-      std::uint32_t requested_pair_capacity = 0, bool adaptive_tile_bounds = false);
+      std::uint32_t requested_pair_capacity = 0, bool adaptive_tile_bounds = false,
+      TileScheduling scheduling = TileScheduling::Flat);
   void EncodeTileRaster(const Frame& frame, id<MTLCommandBuffer> command,
       id<MTLTexture> color, id<MTLTexture> depth, id<MTLTexture> prim_id,
       id<MTLTexture> instance_id, id<MTLCounterSampleBuffer> timestamps = nil) const;
@@ -101,7 +106,7 @@ private:
   id<MTLDevice> device_;
   id<MTLComputePipelineState> prepare_, keys_, histogram_, scan_, add_, scatter_, verify_, gather_;
   id<MTLComputePipelineState> tile_count_, tile_emit_, tile_ranges_, tile_verify_,
-      tile_select_, tile_raster_;
+      tile_select_, tile_raster_, tile_compact_children_, tile_hierarchical_raster_;
   std::shared_ptr<Budget> budget_;
   std::vector<std::shared_ptr<Scratch>> pool_;
 };

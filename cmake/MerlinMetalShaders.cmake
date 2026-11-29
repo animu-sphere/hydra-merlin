@@ -29,7 +29,9 @@ macro(merlin_add_metal_shaders)
   endforeach()
   list(APPEND _metal_entries
     "gaussian-tile-raster-metal.slang|gaussian_tile_raster_select|compute|gaussian.tile-raster-select|gaussian-tile-raster-select|tile_compute_raster"
-    "gaussian-tile-raster-metal.slang|gaussian_tile_raster|compute|gaussian.tile-raster|gaussian-tile-raster|tile_compute_raster")
+    "gaussian-tile-raster-metal.slang|gaussian_tile_raster|compute|gaussian.tile-raster|gaussian-tile-raster|tile_compute_raster"
+    "gaussian-tile-raster-metal.slang|gaussian_tile_compact_children|compute|gaussian.tile-compact-children|gaussian-tile-compact-children|tile_compute_raster"
+    "gaussian-tile-raster-metal.slang|gaussian_tile_raster_hierarchical|compute|gaussian.tile-raster-hierarchical|gaussian-tile-raster-hierarchical|tile_compute_raster")
   list(APPEND _metal_entries
     "forward-metal.slang|merlin_vertex|vertex|forward.vertex|forward|native_metal_binding"
     "forward-metal.slang|merlin_fragment_conventional|fragment|forward.conventional|forward-conventional|native_metal_binding"

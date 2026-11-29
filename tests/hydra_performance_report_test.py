@@ -1,6 +1,7 @@
 """Report contracts: missing GPU timers, policy, and host-frame attribution."""
 import importlib.util
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 import sys
 
@@ -30,9 +31,18 @@ def event():
 
 class ReportTests(unittest.TestCase):
     def test_gpu_stages_and_policy_survive_report(self):
-        phase = report.build_report(Path("capture.log"), [event()])["phases"][0]
+        sample = event()
+        sample.update(schema_version=4, gaussian_gpu_tile_schedule="direct-child-lists",
+                      gaussian_gpu_tile_overflow_reason="child-pairs")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "capture.log"
+            path.write_text(" ".join(f"{key}={value}" for key, value in sample.items()) + "\n",
+                            encoding="utf-8")
+            phase = report.build_report(path, report.parse_events(path))["phases"][0]
         self.assertEqual(phase["gaussian_policy"], {
-            "gaussian_gpu_mode": "require", "gaussian_raster_path": "tiled"})
+            "gaussian_gpu_mode": "require", "gaussian_raster_path": "tiled",
+            "gaussian_gpu_tile_schedule": "direct-child-lists",
+            "gaussian_gpu_tile_overflow_reason": "child-pairs"})
         self.assertEqual(phase["host_transfer_mode"], "gpu-copy")
         self.assertEqual(phase["gaussian_counters"]["gaussian_visible_count"], 123)
         for stage, duration in (("gaussian_gpu_preparation", 20), ("gaussian_gpu_sort", 30),

@@ -128,6 +128,8 @@ def parse_events(path: Path) -> list[dict]:
         "hgi_metal_direct_share_rejection",
         "gaussian_gpu_mode",
         "gaussian_raster_path",
+        "gaussian_gpu_tile_schedule",
+        "gaussian_gpu_tile_overflow_reason",
     }
     events = []
     for line_number, line in enumerate(
@@ -345,7 +347,8 @@ def build_report(
                 },
                 "gaussian_policy": {
                     key: samples[-1][key]
-                    for key in ("gaussian_gpu_mode", "gaussian_raster_path")
+                    for key in ("gaussian_gpu_mode", "gaussian_raster_path",
+                                "gaussian_gpu_tile_schedule", "gaussian_gpu_tile_overflow_reason")
                     if key in samples[-1]
                 },
                 "host_transfer_mode": samples[-1].get("hgi_transfer_mode"),

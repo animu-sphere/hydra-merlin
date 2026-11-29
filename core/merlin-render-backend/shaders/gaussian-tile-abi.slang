@@ -34,7 +34,7 @@ struct GaussianTileConstants
     // Pairs one record may emit, in row-major tile order.
     uint record_pair_limit;
     uint adaptive_bounds;
-    uint padding1;
+    uint tile_bin_shift;
     uint padding2;
 };
 
