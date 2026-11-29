@@ -65,8 +65,10 @@ without texture coordinates. The usdview normals fixture adds the same
 normal-map probes through UsdPreviewSurface.
 
 The native light fixtures also check a directional shadow cast by an occluded
-mesh. They verify per-light attenuation, caster motion, the opaque caster
-policy, exact depth and ID parity, and restoration after disabling the shadow.
+mesh. They verify per-light attenuation, the opaque caster policy, and
+restoration after disabling the shadow. Camera depth, primId and instanceId
+must remain exactly equal across shadow enable, caster motion and light
+rotation.
 
 ## Vulkan host gates
 
@@ -102,8 +104,10 @@ It checks cone softness against the expected center intensity and requires
 exact image recovery after a rejected cone edit or a restored orientation.
 The `directional-shadow-*.png` captures exercise a live edit of USD
 `inputs:shadow:enable` on an angled red distant light. The receiver loses the
-red contribution in shadow, retains green fill, and recovers the original
-image when shadows are disabled again.
+red contribution in shadow and retains green fill. Moving the caster or
+rotating the light clears the receiver's center. Restoring each transform
+recovers the shadowed image, and disabling shadows recovers the unshadowed
+image. The presentation comparison includes all nine shadow captures.
 
 ### External scene
 
