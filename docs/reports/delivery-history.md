@@ -11,6 +11,79 @@ Legend: ✅ done
 
 ---
 
+## HgiMetal 8K Gaussian tile scheduling selector — 2026-11-29
+
+A Release prototype on `6011770` used Apple M3 with 24 GB of unified memory,
+macOS 15.7.9, Xcode 16.4, Slang 2026.8, and OpenUSD 26.08. The experimental
+selector chose direct child lists at 7680×4320 with an effective capacity of
+16,000,000 pairs and supported Metal pipelines. It preserved the requested
+Exact or Adaptive bounds. Flat was the default. The 16×16 flat grid has
+129,600 tile IDs at this extent and needs three radix passes. The 32×32
+coarse grid has 32,400 bin IDs and needs two. The passes dispatch work over
+the allocated pair budget, so the evaluation held that budget constant
+between policies in each run.
+
+usdview used HgiMetal GPU copy. All four policy and bounds combinations ran
+in the same process and replayed the same framed free camera. Over each block
+of four samples, every policy occupied each position and preceded each other
+policy once within a sample. Each policy warmed eight frames and measured
+200 samples in each of the static and moving phases. The motion phase swept
+30 degrees of yaw and 10 degrees of pitch. Timing used GPU execution
+timestamps with validation disabled and unpinned clocks and power. Viewport
+captures ran outside the timing samples.
+
+GPU p95 / p99 reductions relative to flat with the same bounds. Ranges use
+the comparisons from the two runs of each scene.
+
+| Scene | Camera | Exact | Adaptive |
+| --- | --- | ---: | ---: |
+| Leica | Static | 16.3–17.9% / 12.3–19.3% | 15.3–17.6% / 14.4–19.1% |
+| Leica | Motion | 18.2–18.4% / 14.1–17.3% | 17.4–18.3% / 16.3–19.5% |
+| 1M grid | Static | 11.0–12.1% / 11.6–12.3% | 10.8–12.9% / 12.3–12.5% |
+| 1M grid | Motion | 14.0% / 13.9–14.6% | 13.5–14.2% / 12.9–13.3% |
+
+An additional run used the 65,520-splat Horned Lizard sample with degree-3
+spherical harmonics. Across its bounds and camera phases, GPU p95 fell by
+13.5–16.7% and p99 by 14.6–17.0%. All five 8K timing runs retained tiled
+raster for every sample and matched viewport RGBA8 at all 15 sampled poses.
+
+In the first moving Exact run on the 1M grid, binning p95 fell from 76.89
+to 43.10 ms, raster p95 rose from 62.62 to 67.61 ms, and total GPU p95 fell
+from 181.40 to 155.94 ms. Leica requested up to 161,397 flat pairs and the
+grid up to 5,725,592 in their first moving Exact runs, spanning about 1%
+to 36% of the common budget.
+
+Runs with missing usdview redraws were discarded. The runner verifies that
+each measured draw writes exactly one matching frame record and retries
+unrecorded draws at the same pose. The two original timing runs were checked
+against the full policy order and camera revisions.
+
+The dispatch controls selected flat at 4K even with 16,000,000 pairs, and at
+8K with Leica's 262,144-pair budget and the grid's default 8,001,536-pair
+budget. A request of 15,999,999 pairs rounded up to 16,000,000 and selected
+direct at 8K. All four controls retained byte-identical viewport RGBA8.
+
+With Metal API validation, three separate 256-pair HgiMetal runs forced
+coarse-pair, logical child-list, and padded-span overflow in the direct
+path. Every overflow frame drew the full visible count from the sorted GPU
+stream. At three poses per case, both bounds modes matched the GPU sorted
+stream RGBA8 byte for byte. Timed and overflow samples had zero renderer
+image readbacks and zero bridge downloads.
+
+With Metal API and shader validation, the native tests matched color,
+depth, `primId`, and `instanceId` on all three overflow conditions and on
+the 17-pose sparse camera sequence. All eight focused CTest cases passed,
+including HgiMetal AOVs, Hydra settings, Metal Gaussian image, compute,
+residency, shader compilation and ABI, and the Metal shader artifact key.
+
+The reproduction patch, capture scripts, raw phase reports and images are
+local under `build/v018-hgimetal-selector/`. Apply `prototype-selector.patch`
+to `6011770` and build Release with Metal, Hydra, and the HgiMetal bridge
+against OpenUSD 26.08. With `MERLIN_PXR_ROOT` and `MERLIN_PYTHON` set,
+`run-suite.sh` accepts `controls`, `timing`, `holdout`, and `native`. It uses
+the install-tree benchmark runner and scene fixtures from the previous
+[HgiMetal validation](#hgimetal-direct-gaussian-child-list-validation--2026-11-29).
+
 ## HgiMetal direct Gaussian child-list validation — 2026-11-29
 
 The Release capture used `5951064` with the direct child-list prototype and

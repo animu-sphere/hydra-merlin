@@ -8,11 +8,12 @@ Deferred work and future milestones are in the [backlog](backlog.md).
 
 ## v0.18.0 — High-resolution Gaussian tiles
 
-- Evaluate whether Metal can select direct child lists from the 8K workload
-  and tile-pair budget. Keep flat scheduling as the default while testing a
-  selector for repeatable p95 and p99 gains on sparse and dense HgiMetal
-  scenes. Preserve viewport image parity and the complete GPU sorted draw
-  on coarse, child-list, and padded-span overflow. See the
-  [host validation](../reports/delivery-history.md#hgimetal-direct-gaussian-child-list-validation--2026-11-29)
+- Integrate opt-in Metal direct child lists for the measured 7680×4320
+  profile with an effective 16,000,000-pair budget. Use flat scheduling by
+  default and when the direct pipelines or scratch allocation are unavailable.
+  Report the selected schedule and overflow reason. Preserve viewport image
+  parity and the complete GPU sorted draw on coarse, child-list, and
+  padded-span overflow. See the
+  [selector evaluation](../reports/delivery-history.md#hgimetal-8k-gaussian-tile-scheduling-selector--2026-11-29)
   and the
   [Gaussian design](../design/gaussian-rendering.md#high-resolution-hierarchical-tiles).
