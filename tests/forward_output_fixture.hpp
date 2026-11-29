@@ -66,15 +66,20 @@ void VerifyForwardDirectionalShadows(Render render, bool ndc_y_up) {
     return std::array{result.color.pixels[pixel], result.color.pixels[pixel + 1],
         result.color.pixels[pixel + 2]};
   };
+  const auto check_camera_aovs = [&](const auto& result) {
+    if (result.depth.pixels != unshadowed.depth.pixels ||
+        result.prim_id.pixels != unshadowed.prim_id.pixels ||
+        result.instance_id.pixels != unshadowed.instance_id.pixels) {
+      throw std::runtime_error("directional shadow changed camera depth or IDs");
+    }
+  };
   const auto covered = rgb(shadowed, 41, covered_y);
   const auto lit = rgb(unshadowed, 41, covered_y);
   if (lit[0] < 180 || lit[1] < 120 || covered[0] > 1 || covered[1] != lit[1] ||
-      covered[2] != lit[2] || rgb(shadowed, 41, 63 - covered_y) != lit ||
-      shadowed.depth.pixels != unshadowed.depth.pixels ||
-      shadowed.prim_id.pixels != unshadowed.prim_id.pixels ||
-      shadowed.instance_id.pixels != unshadowed.instance_id.pixels) {
+      covered[2] != lit[2] || rgb(shadowed, 41, 63 - covered_y) != lit) {
     throw std::runtime_error("directional shadow did not isolate its light on the receiver");
   }
+  check_camera_aovs(shadowed);
   if (frame().color.pixels != shadowed.color.pixels) {
     throw std::runtime_error("directional shadow changed on a repeated frame");
   }
@@ -84,6 +89,7 @@ void VerifyForwardDirectionalShadows(Render render, bool ndc_y_up) {
   if (rgb(moved, 41, covered_y) != lit || rgb(moved, 22, covered_y) != covered) {
     throw std::runtime_error("directional shadow did not follow the caster transform");
   }
+  check_camera_aovs(moved);
   surface.alpha_mode = AlphaMode::Masked;
   world.UpdateMaterial(caster.material, surface, ChangeAspect::MaterialFeatures);
   if (frame().color.pixels != unshadowed.color.pixels) {
@@ -109,6 +115,7 @@ void VerifyForwardDirectionalShadows(Render render, bool ndc_y_up) {
   if (rgb(angled, 15, covered_y) != covered) {
     throw std::runtime_error("directional shadow did not follow the light transform");
   }
+  check_camera_aovs(angled);
   for (unsigned y = 12; y < 52; ++y) {
     for (unsigned x = 30; x < 52; ++x) {
       if (rgb(angled, x, y) != rgb(angled_unshadowed, x, y)) {

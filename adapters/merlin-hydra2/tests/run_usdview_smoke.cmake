@@ -239,7 +239,10 @@ elseif(MERLIN_FORWARD_LIGHTING_ONLY)
     message(FATAL_ERROR "usdview did not produce Forward lighting evidence")
   endif()
   set(required_phases baseline ${lighting_phases}
-      directional-shadow-off directional-shadow-on directional-shadow-repeat directional-shadow-restored)
+      directional-shadow-off directional-shadow-on directional-shadow-repeat
+      directional-shadow-caster-moved directional-shadow-caster-moved-off
+      directional-shadow-caster-restored directional-shadow-sun-rotated
+      directional-shadow-sun-restored directional-shadow-restored)
 else()
   set(required_phases
       baseline points topology primvar transform visibility camera

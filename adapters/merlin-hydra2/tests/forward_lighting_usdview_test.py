@@ -297,6 +297,8 @@ def _check_directional_shadow(app_controller, stage, pixels):
         Gf.Vec3f(0.8, 0.2, 0.6), Gf.Vec3f(0.4, 0.2, 0.6)]))
     caster.CreateFaceVertexCountsAttr(Vt.IntArray([4]))
     caster.CreateFaceVertexIndicesAttr(Vt.IntArray([0, 1, 2, 3]))
+    caster_translate = UsdGeom.Xformable(caster.GetPrim()).AddTranslateOp()
+    caster_translate.Set(Gf.Vec3d(0))
     fill = UsdLux.DistantLight.Define(stage, "/ForwardShadowFill")
     fill.CreateColorAttr(Gf.Vec3f(0, 1, 0))
     fill.CreateNormalizeAttr(True)
@@ -306,7 +308,8 @@ def _check_directional_shadow(app_controller, stage, pixels):
     sun.CreateColorAttr(Gf.Vec3f(1, 0, 0))
     sun.CreateNormalizeAttr(True)
     sun.CreateIntensityAttr(math.pi)
-    UsdGeom.Xformable(sun.GetPrim()).AddRotateYOp().Set(45)
+    sun_rotate = UsdGeom.Xformable(sun.GetPrim()).AddRotateYOp()
+    sun_rotate.Set(45)
     shadow_enabled = UsdLux.ShadowAPI.Apply(sun.GetPrim()).CreateShadowEnableAttr(False)
 
     def capture(label):
@@ -321,6 +324,22 @@ def _check_directional_shadow(app_controller, stage, pixels):
     assert lit[0] > 35 and lit[1] > 50 and lit[2] == 0, lit
     assert center == [0, lit[1], 0], (lit, center)
     assert capture("repeat")[0] == shadowed
+
+    caster_translate.Set(Gf.Vec3d(0, 0.5, 0))
+    moved, moved_center = capture("caster-moved")
+    assert moved_center == lit, (lit, moved_center)
+    shadow_enabled.Set(False)
+    assert capture("caster-moved-off")[0] != moved, "moved caster lost its shadow"
+    caster_translate.Set(Gf.Vec3d(0))
+    shadow_enabled.Set(True)
+    assert capture("caster-restored")[0] == shadowed
+
+    sun_rotate.Set(0)
+    _, rotated_center = capture("sun-rotated")
+    assert rotated_center[0] > lit[0] and rotated_center[1:] == lit[1:], rotated_center
+    sun_rotate.Set(45)
+    assert capture("sun-restored")[0] == shadowed
+
     shadow_enabled.Set(False)
     assert capture("restored")[0] == unshadowed
 

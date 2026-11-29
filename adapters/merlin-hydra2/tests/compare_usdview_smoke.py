@@ -342,7 +342,9 @@ def main() -> None:
                 if phase["upload_bytes"] or phase["pipeline_creation_count"]:
                     raise ValueError(f"output edit rebuilt resources in {directory}")
         shadow_phases = tuple(f"directional-shadow-{label}"
-                              for label in ("off", "on", "repeat", "restored"))
+                              for label in ("off", "on", "repeat", "caster-moved",
+                                            "caster-moved-off", "caster-restored",
+                                            "sun-rotated", "sun-restored", "restored"))
         phases += OUTPUT_PHASES + LIGHT_SWITCH_PHASES + POINT_LIGHT_PHASES + SPOT_LIGHT_PHASES + shadow_phases
 
     images = [
