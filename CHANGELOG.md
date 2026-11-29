@@ -8,6 +8,8 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-11-29
+
 ### Added
 
 - Metal GPU tile raster offers opt-in direct child lists at 7680×4320 with
@@ -17,7 +19,6 @@ after its public API and release process are established.
   Overflow preserves the complete GPU sorted-stream draw.
 - Hydra scripts can set `merlin:gpuDrivenGaussian:tilePairCapacity` to share
   a fixed Gaussian tile budget across timing runs or exercise overflow.
-
 - Explicit Forward lighting supports unshadowed point lights alongside distant
   lights. Hydra reads USD `SphereLight` with `treatAsPoint` enabled and applies
   inverse-square falloff from the authored world position.
@@ -35,21 +36,15 @@ after its public API and release process are established.
   these values reuses the existing pipeline.
 - Hydra Forward accepts direct MaterialX `constant` nodes for Standard Surface
   base weight and color, metalness, specular roughness, specular weight, tint
-  and IOR, and emission weight and color.
+  and IOR, and emission and transmission weights and colors.
 - Hydra Forward accepts a MaterialX `geompropvalue` vector2 connection naming
   `st` as the UV0 source for supported Standard Surface images.
-
 - Hydra Forward can cut out MaterialX Standard Surface meshes with a direct
   UV0 opacity image. Rejected fragments write neither depth nor picking IDs.
-- Handwritten Forward refracts HDR dome lighting for MaterialX Standard
-  Surface transmission. Constant weight and tint edits reuse the pipeline,
-  and the Open Chess Set gate checks both pawn head materials.
-- Vulkan Forward samples opaque Mesh radiance through transmissive Standard
-  Surface materials. The Open Chess Set gate checks that the board is visible
-  through the tinted pawn heads.
-- Metal Forward also captures and refracts opaque Mesh radiance. Native
-  fixtures check HDR color, vertical ray direction and picking coverage, and
-  the Open Chess Set gate checks the board through the pawn heads.
+- Vulkan and Metal Forward refract opaque Mesh radiance through tinted
+  MaterialX Standard Surface transmission and sample the HDR dome on a miss.
+  Constant weight and tint edits reuse the pipeline. The Open Chess Set gate
+  checks that the board is visible through both pawn head materials.
 - Hydra builds enable OpenSubdiv by default. usdview Complexity requests the
   same levels as Storm. Large meshes use the highest requested refinement
   that fits the CPU working-memory budget.
@@ -1487,7 +1482,8 @@ after its public API and release process are established.
 Granular pre-release progress is retained in the
 [delivery history](docs/reports/delivery-history.md).
 
-[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.17.0...main
+[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.0...main
+[0.18.0]: https://github.com/animu-sphere/hydra-merlin/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/animu-sphere/hydra-merlin/compare/v0.16.8...v0.17.0
 [0.16.8]: https://github.com/animu-sphere/hydra-merlin/compare/v0.16.7...v0.16.8
 [0.16.7]: https://github.com/animu-sphere/hydra-merlin/compare/v0.16.6...v0.16.7

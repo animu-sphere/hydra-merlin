@@ -6,7 +6,8 @@ Active and immediately next work only. Shipped changes are in the
 
 Deferred work and future milestones are in the [backlog](backlog.md).
 
-## v0.18.0 — Release review
+## v0.19.0 — Temporal Gaussian reuse
 
-- Review v0.18.0 support and packaging before preparing the release.
-  [Release guide](../guides/releasing.md)
+- Establish the compatibility rules for `PreprocessOnly` reuse and verify
+  exact output across scene, camera, and target changes.
+  [Gaussian rendering design](../design/gaussian-rendering.md#temporal-gaussian-reuse)
