@@ -7,6 +7,7 @@ endforeach()
 file(MAKE_DIRECTORY "${MERLIN_TEST_OUTPUT_DIR}")
 set(_entries
   "forward-metal.slang|merlin_vertex|vertex|forward.vertex"
+  "forward-shadow-metal.slang|merlin_shadow_vertex|vertex|forward.shadow-vertex"
   "forward-metal.slang|merlin_fragment_conventional|fragment|forward.conventional"
   "forward-metal.slang|merlin_fragment_argument_buffer|fragment|forward.argument-buffer"
   "forward-metal.slang|merlin_fragment_opaque_conventional|fragment|forward.opaque-conventional"

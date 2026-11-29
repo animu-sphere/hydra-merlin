@@ -138,6 +138,16 @@ public:
     VkFramebuffer framebuffer{};
   };
 
+  struct ShadowTarget {
+    VkImage depth{};
+    VkDeviceMemory memory{};
+    VkImageView view{};
+    VkRenderPass render_pass{};
+    VkFramebuffer framebuffer{};
+    VkPipelineLayout layout{};
+    VkPipeline pipeline{};
+  };
+
   struct RenderTarget {
     std::uint32_t width{};
     std::uint32_t height{};
@@ -160,6 +170,7 @@ public:
     VkRenderPass render_pass{};
     VkFramebuffer framebuffer{};
     OpaqueSceneTarget opaque_scene;
+    ShadowTarget shadow;
     VkPipelineLayout pipeline_layout{};
     std::map<std::uint32_t, VkPipeline> pipelines;
     std::map<std::uint32_t, VkPipeline> gpu_driven_pipelines;
@@ -427,9 +438,9 @@ public:
     VkDescriptorSet dome_descriptor_set{};
     VkDescriptorSet specular_environment_set{};
     VkDescriptorSet refraction_environment_set{};
-    VkImageView specular_environment_view{};
+    std::array<VkImageView, 2> specular_environment_views{};
     std::uint64_t specular_environment_generation{};
-    std::array<VkImageView, 3> refraction_environment_views{};
+    std::array<VkImageView, 4> refraction_environment_views{};
     std::uint64_t refraction_environment_generation{};
     bool capture_opaque_scene{};
     std::uint32_t descriptor_capacity{};
@@ -949,6 +960,11 @@ public:
   void CreateRenderPass();
   bool EnsureOpaqueSceneTarget(RenderTarget& target);
   void DestroyOpaqueSceneTarget(OpaqueSceneTarget& target) noexcept;
+  bool EnsureShadowTarget(RenderTarget& target);
+  void DestroyShadowTarget(ShadowTarget& shadow) noexcept;
+  VkPipeline CreateShadowPipeline(const RenderTarget& target);
+  void RecordForwardShadow(VkCommandBuffer command,
+      const render::ForwardDirectionalShadow& shadow);
 
   VkShaderModule GetShaderModule(const std::filesystem::path& path);
 
@@ -962,8 +978,10 @@ public:
       const render::ForwardDomeLight& dome);
   void EnsureEnvironmentDescriptorSetLayout();
   void WriteEnvironmentDescriptor(FrameContext& frame, VkDescriptorSet& set,
-      VkImageView view, VkImageView opaque_color, VkImageView opaque_depth);
-  void PrepareSpecularEnvironment(FrameContext& frame, TextureHandle atlas);
+      VkImageView view, VkImageView opaque_color, VkImageView opaque_depth,
+      VkImageView shadow_depth);
+  void PrepareSpecularEnvironment(FrameContext& frame, TextureHandle atlas,
+      VkImageView shadow_depth);
   bool NeedsOpaqueSceneCapture(const RenderRequest& request) const;
   bool IsTransmissiveDraw(const extraction::DrawRecord& draw) const;
   void RecordForwardMeshes(VkCommandBuffer command, FrameContext& frame,
@@ -1104,7 +1122,7 @@ public:
       const GpuDrivenIndexedRequest& request);
 
   void RecordFrame(VkCommandBuffer command, FrameContext& frame,
-      const RenderRequest& request);
+      const RenderRequest& request, const render::ForwardLighting& lighting);
 
   void RecordMeshDisplay(VkCommandBuffer command, FrameContext& frame,
       const RenderRequest& request);

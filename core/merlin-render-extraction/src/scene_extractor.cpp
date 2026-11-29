@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -51,6 +52,7 @@ struct MeshEntry {
   std::uint32_t degenerate_tangent_count{};
   std::uint32_t unresolved_tangent_count{};
   std::uint32_t tangent_handedness_conflicts{};
+  std::optional<MeshPositionBounds> position_bounds;
 };
 
 struct GaussianEntry {
@@ -293,6 +295,24 @@ public:
         change.HasAspect(ChangeAspect::VertexLayout);
     if (created || change.HasAspect(ChangeAspect::Points)) {
       entry.points_revision = change.resource_revision;
+      entry.position_bounds.reset();
+      if (!descriptor.positions.empty()) {
+        MeshPositionBounds bounds{descriptor.positions.front(), descriptor.positions.front()};
+        bool finite = true;
+        for (const auto& p : descriptor.positions) {
+          if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+            finite = false;
+            break;
+          }
+          bounds.minimum = {std::min(bounds.minimum.x, p.x),
+              std::min(bounds.minimum.y, p.y), std::min(bounds.minimum.z, p.z)};
+          bounds.maximum = {std::max(bounds.maximum.x, p.x),
+              std::max(bounds.maximum.y, p.y), std::max(bounds.maximum.z, p.z)};
+        }
+        if (finite) {
+          entry.position_bounds = bounds;
+        }
+      }
     }
     if (created || change.HasAspect(ChangeAspect::Primvars)) {
       entry.primvar_revision = change.resource_revision;
@@ -1010,7 +1030,8 @@ public:
               entry.generated_tangents,
               entry.degenerate_tangent_count,
               entry.unresolved_tangent_count,
-              entry.tangent_handedness_conflicts};
+              entry.tangent_handedness_conflicts,
+              entry.position_bounds};
         },
         next->build_counters, initialize);
     std::vector<std::uint64_t> changed_geometry_records;
@@ -1171,7 +1192,7 @@ public:
         [](std::uint64_t handle, const LightEntry& entry) {
           const auto& light = entry.descriptor;
           return LightRecord{handle, entry.revision, light.type, light.color,
-              light.intensity, light.transform, light.spot_cone};
+              light.intensity, light.transform, light.spot_cone, light.shadow_enabled};
         },
         next->build_counters, initialize);
     next->delta->lights.upserts.insert(

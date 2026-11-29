@@ -34,6 +34,7 @@ macro(merlin_add_metal_shaders)
     "gaussian-tile-raster-metal.slang|gaussian_tile_raster_hierarchical|compute|gaussian.tile-raster-hierarchical|gaussian-tile-raster-hierarchical|tile_compute_raster")
   list(APPEND _metal_entries
     "forward-metal.slang|merlin_vertex|vertex|forward.vertex|forward|native_metal_binding"
+    "forward-shadow-metal.slang|merlin_shadow_vertex|vertex|forward.shadow-vertex|forward-shadow|directional_shadow_depth"
     "forward-metal.slang|merlin_fragment_conventional|fragment|forward.conventional|forward-conventional|native_metal_binding"
     "forward-metal.slang|merlin_fragment_argument_buffer|fragment|forward.argument-buffer|forward-argument-buffer|native_metal_binding"
     "forward-metal.slang|merlin_fragment_opaque_conventional|fragment|forward.opaque-conventional|forward-opaque-conventional|scene_refraction"

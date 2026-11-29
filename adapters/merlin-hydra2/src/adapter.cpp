@@ -4026,6 +4026,16 @@ public:
       requested.intensity = *response;
       aspects |= merlin::ChangeAspect::LightParameters;
     }
+    if (!sphere && (full_sync ||
+            (*dirty_bits & (HdLight::DirtyParams | HdLight::DirtyShadowParams)) != 0)) {
+      const auto shadow = delegate->GetLightParamValue(GetId(), HdLightTokens->shadowEnable);
+      if (!shadow.IsEmpty() && !shadow.IsHolding<bool>()) {
+        reject("Distant light shadow:enable must be a bool");
+        return;
+      }
+      requested.shadow_enabled = shadow.IsHolding<bool>() && shadow.UncheckedGet<bool>();
+      aspects |= merlin::ChangeAspect::LightParameters;
+    }
     descriptor_ = std::move(requested);
     bridge_->SyncLight(GetId(), descriptor_, aspects);
     applied_ = true;

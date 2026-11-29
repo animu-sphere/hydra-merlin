@@ -6,6 +6,14 @@ Active and immediately next work only. Shipped changes are in the
 
 Deferred work and future milestones are in the [backlog](backlog.md).
 
+## v0.18.1 — Forward shadow rendering
+
+- Render a single directional shadow map for opaque Mesh casters in Vulkan and
+  Metal Forward. Hydra lights use USD `ShadowAPI`.
+- Verify per-light attenuation, caster and light edits, and stable camera depth
+  and picking on the native and usdview paths.
+  [Directional shadow contract](../design/forward-lighting.md#directional-shadows)
+
 ## v0.19.0 — Temporal Gaussian reuse
 
 - Establish the compatibility rules for `PreprocessOnly` reuse and verify

@@ -44,6 +44,23 @@ void Backend::Impl::CreateLibraryAndPipeline() {
   vertices.layouts[0].stride = sizeof(extraction::DrawVertex);
   vertices.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
 
+  MTLVertexDescriptor* shadow_vertices = [MTLVertexDescriptor vertexDescriptor];
+  shadow_vertices.attributes[0].format = MTLVertexFormatFloat3;
+  shadow_vertices.attributes[0].offset = offsetof(extraction::DrawVertex, position);
+  shadow_vertices.attributes[0].bufferIndex = 0;
+  shadow_vertices.layouts[0].stride = sizeof(extraction::DrawVertex);
+  shadow_vertices.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+  MTLRenderPipelineDescriptor* shadow = [MTLRenderPipelineDescriptor new];
+  shadow.label = @"hdMerlin Forward shadow";
+  shadow.vertexFunction = [library_ newFunctionWithName:@"merlin_shadow_vertex"];
+  shadow.vertexDescriptor = shadow_vertices;
+  shadow.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+  shadow_pipeline_ = [device_ newRenderPipelineStateWithDescriptor:shadow error:&error];
+  if (!shadow_pipeline_) {
+    throw render::RendererError(render::RendererErrorCode::BackendFailure,
+        "create Metal Forward shadow pipeline", String(error.localizedDescription));
+  }
+
   MTLRenderPipelineDescriptor* descriptor = [MTLRenderPipelineDescriptor new];
   descriptor.label = @"hdMerlin Forward";
   descriptor.vertexFunction = vertex;

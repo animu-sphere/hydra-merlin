@@ -2,8 +2,10 @@
 #define MERLIN_EXPLICIT_DRAW_CONSTANTS 1
 #define MERLIN_SEPARATE_SAMPLER_INDEX 1
 #define MERLIN_METAL_OPAQUE_SCENE 1
+#define MERLIN_FORWARD_SHADOW_MAP 1
 [[vk::binding(21, 0)]] Texture2D<float4> opaque_scene_color : register(t9);
 [[vk::binding(22, 0)]] DepthTexture2D opaque_scene_depth : register(t10);
+[[vk::binding(23, 0)]] DepthTexture2D forward_shadow_depth : register(t11);
 #include "../../../core/merlin-render-backend/shaders/forward-policy.slang"
 
 struct ResourceTable

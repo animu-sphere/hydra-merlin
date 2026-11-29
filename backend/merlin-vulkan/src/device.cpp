@@ -1,6 +1,13 @@
 #include "renderer_impl.hpp"
 
 namespace merlin::vulkan {
+namespace {
+
+constexpr std::uint32_t kForwardSampledImages = 4;
+// Three color attachments, one uniform block and four GPU Scene buffers.
+constexpr std::uint32_t kForwardStageResources = kForwardSampledImages + 3 + 1 + 4;
+
+} // namespace
 
 void Renderer::Impl::AdoptBorrowedContext(const RendererOptions& options) {
   const auto& borrowed = *options.borrowed_context;
@@ -207,7 +214,8 @@ void Renderer::Impl::AdoptBorrowedContext(const RendererOptions& options) {
       static_cast<std::uint64_t>(
           descriptor_configuration.sampler_capacity) *
       options.frames_in_flight;
-  descriptor_configuration.additional_per_stage_resource_count = 7;
+  descriptor_configuration.additional_per_stage_resource_count = kForwardStageResources;
+  descriptor_configuration.additional_sampled_image_count = kForwardSampledImages;
   capabilities_.descriptor_indexing_selection = SelectDescriptorBackend(
       descriptor_configuration, {}, {});
 
@@ -550,10 +558,8 @@ void Renderer::Impl::CreateDevice(const RendererOptions& options) {
   descriptor_configuration.additional_sampler_allocation_count =
       static_cast<std::uint64_t>(descriptor_configuration.sampler_capacity) *
       options.frames_in_flight;
-  // Forward exposes three color attachments, one uniform block and three
-  // sampled images outside the bindless table. Standalone sampler descriptors
-  // are excluded from maxPerStageResources by Vulkan.
-  descriptor_configuration.additional_per_stage_resource_count = 7;
+  descriptor_configuration.additional_per_stage_resource_count = kForwardStageResources;
+  descriptor_configuration.additional_sampled_image_count = kForwardSampledImages;
   capabilities_.descriptor_indexing_selection = SelectDescriptorBackend(
       descriptor_configuration, capabilities_.descriptor_indexing_features,
       capabilities_.descriptor_indexing_limits);

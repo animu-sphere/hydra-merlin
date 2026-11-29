@@ -277,7 +277,14 @@ std::uint64_t Renderer::Impl::Submit(const RenderRequest& request) {
   SyncTextures(*request.snapshot, resource_sync_mode);
   SyncSamplers(*request.snapshot, resource_sync_mode);
   // Vulkan maps NDC +Y down in framebuffer coordinates.
-  const auto lighting = PrepareForwardLighting(request);
+  auto lighting = PrepareForwardLighting(request);
+  if (lighting.shadow && frame.target.shadow.framebuffer == VK_NULL_HANDLE) {
+    frame.specular_environment_views = {};
+    frame.refraction_environment_views = {};
+    if (!EnsureShadowTarget(frame.target)) {
+      lighting.shadow.reset();
+    }
+  }
   PrepareMaterialDescriptors(frame, *request.snapshot, lighting,
       {render::PackForwardOutputTransform(request.output_transform),
           render::PackForwardSurfacePolicy(request.snapshot->front_face,
@@ -285,7 +292,8 @@ std::uint64_t Renderer::Impl::Submit(const RenderRequest& request) {
               request.mesh_display.mode)});
   PrepareBindlessDescriptors();
   if (draw_records_.size() != 0 && render::DrawMeshSurfaces(request.mesh_display.mode)) {
-    PrepareSpecularEnvironment(frame, lighting.specular_texture);
+    PrepareSpecularEnvironment(frame, lighting.specular_texture,
+        lighting.shadow ? frame.target.shadow.view : VK_NULL_HANDLE);
   }
   const auto gaussian_attribute_upload_start = CpuClock::now();
   SyncGaussianAttributes(*request.snapshot, resource_sync_mode);
@@ -402,7 +410,7 @@ std::uint64_t Renderer::Impl::Submit(const RenderRequest& request) {
   }
   RecordGpuDrivenDispatch(frame.command_buffer, frame, *request.snapshot,
       request.gpu_driven_indexed);
-  RecordFrame(frame.command_buffer, frame, request);
+  RecordFrame(frame.command_buffer, frame, request, lighting);
   if (frame.timestamp_pool != VK_NULL_HANDLE) {
     vkCmdWriteTimestamp(frame.command_buffer,
         VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,

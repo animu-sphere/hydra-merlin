@@ -238,7 +238,8 @@ elseif(MERLIN_FORWARD_LIGHTING_ONLY)
   if(NOT EXISTS "${MERLIN_STAGE_DIR}/usdview-first-frame-forward-lighting.json")
     message(FATAL_ERROR "usdview did not produce Forward lighting evidence")
   endif()
-  set(required_phases baseline ${lighting_phases})
+  set(required_phases baseline ${lighting_phases}
+      directional-shadow-off directional-shadow-on directional-shadow-repeat directional-shadow-restored)
 else()
   set(required_phases
       baseline points topology primvar transform visibility camera

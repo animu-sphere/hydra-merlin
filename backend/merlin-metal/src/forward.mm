@@ -14,9 +14,7 @@ bool ValidDrawIndices(const extraction::FrameSnapshot& snapshot,
 
 bool NeedsOpaqueSceneCapture(const render::RenderRequest& request) {
   const auto mode = request.mesh_display.mode;
-  if (!render::DrawMeshSurfaces(mode) || mode == render::MeshDisplayMode::Geometry ||
-      mode == render::MeshDisplayMode::HiddenSurfaceWireframe ||
-      request.debug_view != render::DebugView::None) {
+  if (!render::UsesForwardSurfaceLighting(mode, request.debug_view)) {
     return false;
   }
   const auto& snapshot = *request.snapshot;
@@ -84,7 +82,11 @@ void Backend::Impl::EncodeRender(id<MTLCommandBuffer> command, FrameContext& fra
       render::PackForwardSurfacePolicy(request.snapshot->front_face,
           render::NdcYDirection::Up, request.debug_view, request.mesh_display.mode)};
   const auto lighting = render::PrepareForwardLighting(*request.snapshot,
-      render::PackagedDiffuseEnvironment().coefficients, request.forward_lighting);
+      render::PackagedDiffuseEnvironment().coefficients, request.forward_lighting,
+      render::UsesForwardSurfaceLighting(request.mesh_display.mode, request.debug_view));
+  if (lighting.shadow) {
+    EncodeForwardShadow(command, frame, *request.snapshot, *lighting.shadow, build);
+  }
   const MTLViewport viewport{0.0,
       0.0,
       static_cast<double>(request.width),
@@ -242,6 +244,49 @@ void Backend::Impl::EncodeRender(id<MTLCommandBuffer> command, FrameContext& fra
   }
 }
 
+void Backend::Impl::EncodeForwardShadow(id<MTLCommandBuffer> command, FrameContext& frame,
+    const extraction::FrameSnapshot& snapshot, const render::ForwardDirectionalShadow& shadow,
+    FrameBuild& build) {
+  constexpr auto extent = render::kForwardShadowMapSize;
+  if (!frame.shadow_depth) {
+    auto descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+        width:extent height:extent mipmapped:NO];
+    descriptor.storageMode = MTLStorageModePrivate;
+    descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    frame.shadow_depth = [device_ newTextureWithDescriptor:descriptor];
+    if (!frame.shadow_depth) {
+      throw render::RendererError(render::RendererErrorCode::BackendFailure,
+          "allocate Metal Forward shadow map", "newTextureWithDescriptor returned nil");
+    }
+    ++build.telemetry.allocation_count;
+    build.telemetry.image_allocation_bytes += std::uint64_t{extent} * extent * sizeof(float);
+  }
+  auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.depthAttachment.texture = frame.shadow_depth;
+  pass.depthAttachment.loadAction = MTLLoadActionClear;
+  pass.depthAttachment.storeAction = MTLStoreActionStore;
+  pass.depthAttachment.clearDepth = 1.0;
+  id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
+  if (!encoder) {
+    throw render::RendererError(render::RendererErrorCode::BackendFailure,
+        "encode Metal Forward shadow pass", "renderCommandEncoder returned nil");
+  }
+  [encoder setRenderPipelineState:shadow_pipeline_];
+  [encoder setDepthStencilState:depth_state_];
+  [encoder setCullMode:MTLCullModeNone];
+  for (const auto draw_index : shadow.casters) {
+    const auto& draw = snapshot.draws[draw_index];
+    const auto& geometry = geometries_.at(snapshot.geometries[draw.geometry_index].mesh);
+    const auto matrix = render::MultiplyForwardMatrices(shadow.world_to_shadow,
+        snapshot.instances[draw.instance_index].transform);
+    [encoder setVertexBuffer:geometry.vertices offset:0 atIndex:0];
+    [encoder setVertexBytes:&matrix length:sizeof(matrix) atIndex:1];
+    [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:geometry.index_count
+        indexType:MTLIndexTypeUInt32 indexBuffer:geometry.indices indexBufferOffset:0];
+  }
+  [encoder endEncoding];
+}
+
 void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
     const FrameContext& frame, const render::RenderRequest& request,
     FrameBuild& build, const render::ForwardLighting& lighting,
@@ -251,6 +296,8 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
       ? textures_.at(lighting.specular_texture.value()).texture
       : disabled_specular_environment_;
   [encoder setFragmentTexture:specular_environment atIndex:8];
+  [encoder setFragmentTexture:lighting.shadow ? frame.shadow_depth : disabled_opaque_scene_depth_
+      atIndex:11];
   if (!opaque_capture) {
     const bool samples_scene = frame_policy.output_transform.w != 0.0F;
     [encoder setFragmentTexture:samples_scene ? frame.opaque_scene_color

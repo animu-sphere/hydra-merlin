@@ -527,6 +527,41 @@ void RunSceneRefractionFixture(const merlin::render::BackendCreateInfo& info, bo
 // draw constants, so both paths run the analytic gate. Each fixture case is a
 // new extraction source; Metal geometry residency is keyed by handle and
 // revision only, so every source gets a fresh backend.
+void RunShadowFixture(const merlin::render::BackendCreateInfo& info, bool gpu_scene) {
+  using namespace merlin;
+  using namespace merlin::render;
+  const GpuScenePackingCapacities capacities{1, 2, 2, 2};
+  metal::BackendOptions options;
+  if (gpu_scene) {
+    options.gpu_scene_capacities = capacities;
+  }
+  auto backend = metal::BackendFactory(options).Create(info);
+  GpuScenePackingState packing(capacities);
+  const std::vector placements{GpuGeometryPlacement{0, 0}};
+  const std::vector identities{GpuInstanceIdentity{17, 23}, GpuInstanceIdentity{29, 31}};
+  const std::vector<GpuMaterialBinding> bindings(2);
+  std::uint64_t completion{};
+  VerifyForwardDirectionalShadows([&](auto snapshot) {
+    RenderRequest request;
+    request.snapshot = std::move(snapshot);
+    request.width = request.height = 64;
+    request.output_transform = {0, ToneMapping::None};
+    request.forward_lighting.explicit_lights = true;
+    request.products = {{Aov::Color, true}, {Aov::Depth, true},
+        {Aov::PrimId, true}, {Aov::InstanceId, true}};
+    if (gpu_scene) {
+      request.gpu_scene_update = std::make_shared<GpuScenePackedFrameUpdate>(
+          packing.Apply(*request.snapshot, completion, completion, {placements, identities, bindings}));
+    }
+    auto result = backend->Resolve(backend->Submit(request));
+    completion = result.completion_value;
+    Require(result.telemetry.gpu_scene_draw_count == (gpu_scene ? request.snapshot->draws.size() : 0),
+        "shadow fixture changed Forward path");
+    return result;
+  }, true);
+  Require(backend->statistics().validation_messages == 0, "shadow fixture validation messages");
+}
+
 void RunSurfaceFixture(const merlin::render::BackendCreateInfo& info,
     bool gpu_scene) {
   const merlin::render::GpuScenePackingCapacities capacities{1, 1, 1, 1};
@@ -616,6 +651,8 @@ int main(int argc, char** argv) {
     RunSurfaceFixture(info, true);
     RunSceneRefractionFixture(info, false);
     RunSceneRefractionFixture(info, true);
+    RunShadowFixture(info, false);
+    RunShadowFixture(info, true);
     std::cout << "Metal Forward directional selection and analytic images verified\n";
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -70,6 +70,8 @@ struct MaterialConstants
     float4x4 clip_to_world;
     float4 spot_light_cones[8]; // axis toward the source, outer radians (-1 for point)
     float4 spot_light_inner_angles[2]; // inner radians, packed four per vector
+    float4x4 world_to_shadow;
+    float4 shadow_parameters; // one-based light slot, texel size in world/depth units
 };
 
 static const float kSurfaceDebugGeometricNormal = 1.0f;
@@ -276,7 +278,7 @@ SurfaceGeometry BuildSurfaceGeometry(
     surface.front_facing = front_facing;
     surface.texture_coordinate = input.texture_coordinate;
     surface.world_position = float3(0.0f);
-    if (material.light_policy.w != 0.0f)
+    if (material.light_policy.w != 0.0f || material.shadow_parameters.x != 0.0f)
     {
         float4 clip = float4(input.clip_xyw.xy, input.position.z * input.clip_xyw.z,
             input.clip_xyw.z);
@@ -520,6 +522,50 @@ float4 ResolveForwardPositionalLight(float4 light, float3 world_position,
     return float4(direction, intensity / max(distance_squared, 1.0e-6f));
 }
 
+#ifdef MERLIN_FORWARD_SHADOW_MAP
+[ForceInline]
+float ForwardShadowVisibility(SurfaceGeometry surface, MaterialConstants material, float3 light)
+{
+    float3 normal = surface.geometric_normal;
+    float n_dot_l = dot(normal, light);
+    float3 clip = mul(material.world_to_shadow, float4(surface.world_position, 1.0f)).xyz;
+    float2 projected_normal = mul(material.world_to_shadow, float4(normal, 0.0f)).xy;
+#ifdef MERLIN_METAL_OPAQUE_SCENE
+    clip.y = -clip.y;
+    projected_normal.y = -projected_normal.y;
+#endif
+    float2 uv = clip.xy * 0.5f + 0.5f;
+    if (any(uv < 0.0f) || any(uv >= 1.0f) || clip.z < 0.0f || clip.z > 1.0f)
+        return 1.0f;
+    uint width, height;
+    forward_shadow_depth.GetDimensions(width, height);
+    int2 size = int2(width, height);
+    float2 receiver_texel = uv * float2(size);
+    int2 center = int2(receiver_texel);
+    // Compare each tap to the receiver's tangent plane at that texel center.
+    // A small bias covers depth rounding and the slope is bounded at grazing angles.
+    float signed_cosine = (n_dot_l < 0.0f ? -1.0f : 1.0f) * max(abs(n_dot_l), 0.1f);
+    float world_texel = material.shadow_parameters.y;
+    float depth_texel = material.shadow_parameters.z;
+    float2 depth_gradient = projected_normal * (float2(size) * (0.5f * world_texel)) *
+        (depth_texel / signed_cosine);
+    float visibility = 0.0f;
+    [unroll]
+    for (int y = -1; y <= 1; ++y)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; ++x)
+        {
+            int2 texel = clamp(center + int2(x, y), int2(0), size - 1);
+            float receiver_depth = clip.z + dot(depth_gradient, float2(texel) + 0.5f - receiver_texel)
+                - 0.05f * depth_texel;
+            visibility += float(receiver_depth <= forward_shadow_depth.Load(int3(texel, 0)));
+        }
+    }
+    return visibility / 9.0f;
+}
+#endif
+
 [ForceInline]
 float4 ShadeForwardSurface(
     SurfaceGeometry surface,
@@ -567,6 +613,18 @@ float4 ShadeForwardSurface(
                 material.spot_light_cones[0], material.spot_light_inner_angles[0].x);
         else
             primary.xyz = normalize(primary.xyz);
+#ifdef MERLIN_FORWARD_SHADOW_MAP
+        uint shadow_slot = uint(material.shadow_parameters.x);
+        float shadow_visibility = 1.0f;
+        if (shadow_slot != 0u)
+        {
+            float3 shadow_direction = shadow_slot == 1u ? primary.xyz
+                : material.additional_light_directions[shadow_slot - 2u].xyz;
+            shadow_visibility = ForwardShadowVisibility(surface, material, shadow_direction);
+        }
+        if (shadow_slot == 1u)
+            primary.w *= shadow_visibility;
+#endif
         light_scale += material.light_color_alpha_cutoff.rgb *
             (material.light_policy.y * max(dot(normal, primary.xyz), 0.0f) * primary.w);
         bool has_specular = (draw.feature_mask & kForwardSpecularFlag) != 0u;
@@ -586,6 +644,10 @@ float4 ShadeForwardSurface(
                 light = ResolveForwardPositionalLight(light, surface.world_position,
                     material.spot_light_cones[slot],
                     material.spot_light_inner_angles[slot / 4u][slot % 4u]);
+#ifdef MERLIN_FORWARD_SHADOW_MAP
+            if (shadow_slot == slot + 1u)
+                light.w *= shadow_visibility;
+#endif
             float3 color = material.additional_light_colors[i].rgb;
             light_scale += color *
                 (max(dot(normal, light.xyz), 0.0f) * light.w);

@@ -184,6 +184,17 @@ void VerifyHydraTransport() {
   (void)render();
   Check(backend->snapshot->lights.front().revision == retained->lights.front().revision,
       "clean light created a new light revision");
+  Check(!retained->lights.front().shadow_enabled, "missing shadow input enabled shadows");
+  source.values[HdLightTokens->shadowEnable] = VtValue(true);
+  sync(HdLight::DirtyShadowParams);
+  const auto shadowed = render();
+  Check(shadowed.light == applied.light && shadowed.direction_intensity.w == applied.direction_intensity.w &&
+            backend->snapshot->lights.front().shadow_enabled && !retained->lights.front().shadow_enabled,
+      "shadow-only dirty edit failed to preserve light identity, energy or the prior snapshot");
+  source.values[HdLightTokens->shadowEnable] = VtValue(false);
+  sync(HdLight::DirtyParams);
+  (void)render();
+  Check(!backend->snapshot->lights.front().shadow_enabled, "light parameter edit kept shadows enabled");
   source.values[HdLightTokens->exposure] = VtValue(1.0F);
   sync(HdLight::DirtyParams);
   Check(std::abs(render().direction_intensity.w - 2 * applied.direction_intensity.w) < 1e-6F,

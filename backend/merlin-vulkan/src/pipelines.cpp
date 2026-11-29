@@ -512,6 +512,56 @@ VkShaderModule Renderer::Impl::GetShaderModule(const std::filesystem::path& path
   return module;
 }
 
+VkPipeline Renderer::Impl::CreateShadowPipeline(const RenderTarget& target) {
+  ++frame_counters_.pipeline_creation_count;
+  const auto shader = GetShaderModule(target.shaders.vertex.parent_path() / "forward-shadow.vert.spv");
+  const VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+      nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, shader, "main", nullptr};
+  const VkVertexInputBindingDescription binding{0, sizeof(extraction::DrawVertex),
+      VK_VERTEX_INPUT_RATE_VERTEX};
+  const VkVertexInputAttributeDescription position{0, 0, VK_FORMAT_R32G32B32_SFLOAT,
+      offsetof(extraction::DrawVertex, position)};
+  VkPipelineVertexInputStateCreateInfo input{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+  input.vertexBindingDescriptionCount = 1;
+  input.pVertexBindingDescriptions = &binding;
+  input.vertexAttributeDescriptionCount = 1;
+  input.pVertexAttributeDescriptions = &position;
+  VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+  assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  constexpr auto extent = render::kForwardShadowMapSize;
+  const VkViewport viewport{0, 0, float(extent), float(extent), 0, 1};
+  const VkRect2D scissor{{0, 0}, {extent, extent}};
+  const VkPipelineViewportStateCreateInfo viewport_state{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+      nullptr, 0, 1, &viewport, 1, &scissor};
+  VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+  raster.polygonMode = VK_POLYGON_MODE_FILL;
+  raster.cullMode = VK_CULL_MODE_NONE;
+  raster.lineWidth = 1.0F;
+  VkPipelineMultisampleStateCreateInfo samples{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+  samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+  VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+  depth.depthTestEnable = VK_TRUE;
+  depth.depthWriteEnable = VK_TRUE;
+  depth.depthCompareOp = VK_COMPARE_OP_LESS;
+  const VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+  VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+  info.stageCount = 1;
+  info.pStages = &stage;
+  info.pVertexInputState = &input;
+  info.pInputAssemblyState = &assembly;
+  info.pViewportState = &viewport_state;
+  info.pRasterizationState = &raster;
+  info.pMultisampleState = &samples;
+  info.pDepthStencilState = &depth;
+  info.pColorBlendState = &blend;
+  info.layout = target.shadow.layout;
+  info.renderPass = target.shadow.render_pass;
+  VkPipeline pipeline{};
+  Check(vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline),
+      "create Forward shadow pipeline");
+  return pipeline;
+}
+
 VkPipeline Renderer::Impl::CreatePipeline(
     const ShaderPaths& shaders, std::uint32_t variant_key,
     const GeneratedMaterialArtifact* generated_artifact,
@@ -743,12 +793,14 @@ void Renderer::Impl::RecordMeshDisplay(VkCommandBuffer command,
 
 void Renderer::Impl::EnsureEnvironmentDescriptorSetLayout() {
   if (environment_descriptor_set_layout_ == VK_NULL_HANDLE) {
-    const std::array<VkDescriptorSetLayoutBinding, 3> bindings{{
+    const std::array<VkDescriptorSetLayoutBinding, 4> bindings{{
         {shader_abi::kConventionalSpecularEnvironment.binding,
             VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {shader_abi::kConventionalOpaqueSceneColor.binding,
             VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {shader_abi::kConventionalOpaqueSceneDepth.binding,
+            VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {shader_abi::kConventionalShadowDepth.binding,
             VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
     }};
     VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -761,12 +813,13 @@ void Renderer::Impl::EnsureEnvironmentDescriptorSetLayout() {
 
 void Renderer::Impl::WriteEnvironmentDescriptor(FrameContext& frame,
     VkDescriptorSet& set, VkImageView view, VkImageView opaque_color,
-    VkImageView opaque_depth) {
+    VkImageView opaque_depth, VkImageView shadow_depth) {
   constexpr auto type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
   constexpr std::uint32_t set_count = 3;
   constexpr std::array bindings{shader_abi::kConventionalSpecularEnvironment.binding,
       shader_abi::kConventionalOpaqueSceneColor.binding,
-      shader_abi::kConventionalOpaqueSceneDepth.binding};
+      shader_abi::kConventionalOpaqueSceneDepth.binding,
+      shader_abi::kConventionalShadowDepth.binding};
   if (frame.environment_descriptor_pool == VK_NULL_HANDLE) {
     const VkDescriptorPoolSize size{type, set_count * static_cast<std::uint32_t>(bindings.size())};
     VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -786,7 +839,7 @@ void Renderer::Impl::WriteEnvironmentDescriptor(FrameContext& frame,
         "allocate environment descriptor set");
     ++frame_counters_.descriptor_allocation_count;
   }
-  const std::array views{view, opaque_color, opaque_depth};
+  const std::array views{view, opaque_color, opaque_depth, shadow_depth};
   std::array<VkDescriptorImageInfo, bindings.size()> images{};
   std::array<VkWriteDescriptorSet, bindings.size()> writes{};
   for (std::size_t i = 0; i < writes.size(); ++i) {
@@ -799,25 +852,28 @@ void Renderer::Impl::WriteEnvironmentDescriptor(FrameContext& frame,
   ++frame_counters_.descriptor_update_count;
 }
 
-void Renderer::Impl::PrepareSpecularEnvironment(FrameContext& frame, TextureHandle atlas) {
+void Renderer::Impl::PrepareSpecularEnvironment(FrameContext& frame, TextureHandle atlas,
+    VkImageView shadow_depth) {
   const auto fallback = FallbackTextureView();
   const auto view = atlas.valid() ? texture_slots_.at(atlas.value()).view : fallback;
+  const auto shadow = shadow_depth != VK_NULL_HANDLE ? shadow_depth : fallback;
+  const std::array specular_views{view, shadow};
   const auto generation = atlas.valid() ? material_resource_generation_ : 0;
   if (frame.specular_environment_set == VK_NULL_HANDLE ||
-      frame.specular_environment_view != view ||
+      frame.specular_environment_views != specular_views ||
       frame.specular_environment_generation != generation) {
-    WriteEnvironmentDescriptor(frame, frame.specular_environment_set, view, fallback, fallback);
-    frame.specular_environment_view = view;
+    WriteEnvironmentDescriptor(frame, frame.specular_environment_set, view, fallback, fallback, shadow);
+    frame.specular_environment_views = specular_views;
     frame.specular_environment_generation = generation;
   }
   if (frame.capture_opaque_scene) {
     const auto& opaque = frame.target.opaque_scene;
-    const std::array views{view, opaque.color_view, opaque.depth_view};
+    const std::array views{view, opaque.color_view, opaque.depth_view, shadow};
     if (frame.refraction_environment_set == VK_NULL_HANDLE ||
         frame.refraction_environment_views != views ||
         frame.refraction_environment_generation != generation) {
       WriteEnvironmentDescriptor(frame, frame.refraction_environment_set,
-          view, opaque.color_view, opaque.depth_view);
+          view, opaque.color_view, opaque.depth_view, shadow);
       frame.refraction_environment_views = views;
       frame.refraction_environment_generation = generation;
     }
@@ -846,7 +902,7 @@ void Renderer::Impl::RecordDome(VkCommandBuffer command, FrameContext& frame,
         kDoubleSidedFlag, nullptr, false, true);
   }
   WriteEnvironmentDescriptor(frame, frame.dome_descriptor_set, texture->second.view,
-      texture->second.view, texture->second.view);
+      texture->second.view, texture->second.view, texture->second.view);
   vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, active_target_->dome_pipeline);
   vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
       dome_pipeline_layout_, 0, 1, &frame.dome_descriptor_set, 0, nullptr);

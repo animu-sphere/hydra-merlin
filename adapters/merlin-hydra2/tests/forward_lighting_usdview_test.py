@@ -171,6 +171,7 @@ def _check_forward_lighting(app_controller):
     _check_forward_output(app_controller, shader, camera_attr, static, root, ext)
     _check_host_light_switches(app_controller, stage, shader, root, ext, _render_phase)
     _check_point_light(app_controller, stage, pixels)
+    _check_directional_shadow(app_controller, stage, pixels)
 
 
 def _check_host_light_switches(app_controller, stage, shader, root, ext, capture):
@@ -283,6 +284,45 @@ def _check_point_light(app_controller, stage, pixels):
     assert sample("restored", 0.2, "spot") == soft
     settings.enableSceneLights = False
     assert sample("disabled", 0, "spot") == baseline
+
+
+def _check_directional_shadow(app_controller, stage, pixels):
+    settings = app_controller._dataModel.viewSettings
+    stage.GetPrimAtPath("/ForwardPointLight").SetActive(False)
+    settings.enableSceneLights = True
+    caster = UsdGeom.Mesh.Define(stage, "/ForwardShadowCaster")
+    caster.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+    caster.CreatePointsAttr(Vt.Vec3fArray([
+        Gf.Vec3f(0.4, -0.2, 0.6), Gf.Vec3f(0.8, -0.2, 0.6),
+        Gf.Vec3f(0.8, 0.2, 0.6), Gf.Vec3f(0.4, 0.2, 0.6)]))
+    caster.CreateFaceVertexCountsAttr(Vt.IntArray([4]))
+    caster.CreateFaceVertexIndicesAttr(Vt.IntArray([0, 1, 2, 3]))
+    fill = UsdLux.DistantLight.Define(stage, "/ForwardShadowFill")
+    fill.CreateColorAttr(Gf.Vec3f(0, 1, 0))
+    fill.CreateNormalizeAttr(True)
+    fill.CreateIntensityAttr(math.pi)
+    UsdLux.ShadowAPI.Apply(fill.GetPrim()).CreateShadowEnableAttr(False)
+    sun = UsdLux.DistantLight.Define(stage, "/ForwardShadowSun")
+    sun.CreateColorAttr(Gf.Vec3f(1, 0, 0))
+    sun.CreateNormalizeAttr(True)
+    sun.CreateIntensityAttr(math.pi)
+    UsdGeom.Xformable(sun.GetPrim()).AddRotateYOp().Set(45)
+    shadow_enabled = UsdLux.ShadowAPI.Apply(sun.GetPrim()).CreateShadowEnableAttr(False)
+
+    def capture(label):
+        phase = "directional-shadow-" + label
+        event = _render_phase(app_controller, phase)
+        assert event["draw_count"] == 2 and event["validation_messages"] == 0, phase
+        return pixels(phase)
+
+    unshadowed, lit = capture("off")
+    shadow_enabled.Set(True)
+    shadowed, center = capture("on")
+    assert lit[0] > 35 and lit[1] > 50 and lit[2] == 0, lit
+    assert center == [0, lit[1], 0], (lit, center)
+    assert capture("repeat")[0] == shadowed
+    shadow_enabled.Set(False)
+    assert capture("restored")[0] == unshadowed
 
 
 def _check_forward_output(app_controller, shader, camera_attr, static, root, ext):

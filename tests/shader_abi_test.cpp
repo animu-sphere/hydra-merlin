@@ -113,6 +113,8 @@ void RequireCommonAbi(std::string_view json) {
   RequireField(json, "clip_to_world", 720, 64);
   RequireField(json, "spot_light_cones", 784, 128);
   RequireField(json, "spot_light_inner_angles", 912, 32);
+  RequireField(json, "world_to_shadow", 944, 64);
+  RequireField(json, "shadow_parameters", 1008, 16);
   RequireField(json, "light_policy", 256, 16);
   RequireField(json, "additional_light_directions", 272, 112);
   RequireField(json, "additional_light_colors", 384, 112);
@@ -268,6 +270,8 @@ int main(int argc, char** argv) {
         "\"binding\":{\"kind\":\"descriptorTableSlot\",\"space\":1,\"index\":1}");
     RequireBinding(conventional_fragment, "opaque_scene_depth",
         "\"binding\":{\"kind\":\"descriptorTableSlot\",\"space\":1,\"index\":2}");
+    RequireBinding(conventional_fragment, "forward_shadow_depth",
+        "\"binding\":{\"kind\":\"descriptorTableSlot\",\"space\":1,\"index\":3}");
     for (const auto* fragment : {&bindless_fragment, &gpu_scene_fragment, &gpu_driven_fragment}) {
       RequireBinding(*fragment, "specular_environment",
           "\"binding\":{\"kind\":\"descriptorTableSlot\",\"space\":2,\"index\":0}");
@@ -275,6 +279,8 @@ int main(int argc, char** argv) {
           "\"binding\":{\"kind\":\"descriptorTableSlot\",\"space\":2,\"index\":1}");
       RequireBinding(*fragment, "opaque_scene_depth",
           "\"binding\":{\"kind\":\"descriptorTableSlot\",\"space\":2,\"index\":2}");
+      RequireBinding(*fragment, "forward_shadow_depth",
+          "\"binding\":{\"kind\":\"descriptorTableSlot\",\"space\":2,\"index\":3}");
     }
     RequireBinding(bindless_fragment, "bindless_samplers",
         "\"binding\":{\"kind\":\"descriptorTableSlot\",\"index\":0}");
@@ -620,14 +626,14 @@ int main(int argc, char** argv) {
     // merlin-shader-artifact-key recomputes these; here they only have to be
     // present, canonical, and one per artifact.
     Require(CountRegex(manifest, std::regex(
-                                     "\\\"artifact_key\\\":\\\"sha256:[0-9a-f]{64}\\\"")) == 33,
+                                     "\\\"artifact_key\\\":\\\"sha256:[0-9a-f]{64}\\\"")) == 34,
         "manifest does not contain one deterministic key per artifact");
     RequireBareFilenames(manifest, "path");
     RequireBareFilenames(manifest, "reflection");
     RequireBareFilenames(manifest, "source");
 
     using namespace merlin::vulkan::shader_abi;
-    static_assert(kVersion == 28);
+    static_assert(kVersion == 29);
     static_assert(kArtifactSchemaVersion == 2);
     static_assert(kConventionalBaseColorTexture.set == 0);
     static_assert(kConventionalBaseColorTexture.binding == 0);
