@@ -541,7 +541,7 @@ void RunShadowFixture(const merlin::render::BackendCreateInfo& info, bool gpu_sc
   const std::vector identities{GpuInstanceIdentity{17, 23}, GpuInstanceIdentity{29, 31}};
   const std::vector<GpuMaterialBinding> bindings(2);
   std::uint64_t completion{};
-  VerifyForwardDirectionalShadows([&](auto snapshot) {
+  merlin::tests::VerifyForwardDirectionalShadows([&](auto snapshot) {
     RenderRequest request;
     request.snapshot = std::move(snapshot);
     request.width = request.height = 64;
