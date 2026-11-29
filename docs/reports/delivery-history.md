@@ -11,6 +11,116 @@ Legend: ✅ done
 
 ---
 
+## HgiMetal direct Gaussian child-list validation — 2026-11-29
+
+The Release capture used `5951064` with the direct child-list prototype and
+benchmark instrumentation on Apple M3 with 24 GB of unified memory, macOS
+15.7.9, Xcode 16.4, Slang 2026.8 and OpenUSD 26.08. usdview used HgiMetal GPU
+copy. All four policies ran in one process, rotating their order per sample
+on the same framed free camera. After eight warmup frames per policy, each
+policy measured 40 static frames and 40 frames of a 30-degree yaw sweep
+with a 10-degree pitch range. Validation was disabled for timing and GPU
+clocks and power were unpinned. The nearest-rank p99 is the maximum of 40
+samples. Viewport images were captured at three poses outside the timed
+samples.
+
+### Common-budget comparison
+
+GPU execution p95 / p99 in milliseconds. The 8K profiles used 16,000,000
+pairs. The 4K, 1440p and 1080p profiles used 8,001,536. Ranges cover two
+runs each for Leica and the grid at 8K and 4K. The other profiles ran once.
+The Horned Lizard sample retains every twelfth particle, or 65,520 splats,
+with its full degree-3 spherical harmonics coefficients.
+
+| Scene | Extent | Camera | Flat Exact | Flat Adaptive | Direct Exact | Direct Adaptive |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Leica | 1920×1080 | Static | 8.47 / 9.27 | 9.07 / 9.49 | 9.15 / 9.69 | 9.33 / 9.45 |
+| Leica | 1920×1080 | Motion | 8.39 / 8.47 | 8.27 / 9.16 | 8.46 / 9.41 | 8.31 / 9.12 |
+| 1M grid | 1920×1080 | Static | 31.02 / 31.60 | 30.90 / 31.52 | 30.90 / 31.60 | 30.78 / 31.28 |
+| 1M grid | 1920×1080 | Motion | 38.08 / 38.59 | 38.19 / 38.38 | 37.38 / 37.56 | 37.31 / 38.03 |
+| Leica | 2560×1440 | Static | 12.51 / 12.75 | 12.62 / 13.76 | 12.79 / 13.03 | 12.62 / 12.93 |
+| Leica | 2560×1440 | Motion | 13.72 / 14.69 | 13.76 / 13.95 | 13.67 / 14.48 | 14.01 / 14.29 |
+| 1M grid | 2560×1440 | Static | 37.62 / 38.79 | 37.35 / 38.32 | 37.31 / 37.81 | 36.93 / 37.64 |
+| 1M grid | 2560×1440 | Motion | 42.27 / 42.58 | 41.99 / 42.29 | 41.26 / 41.81 | 41.31 / 41.72 |
+| Leica | 3840×2160 | Static | 20.78–21.24 / 22.30–22.44 | 20.60–20.77 / 21.00–22.66 | 20.27–20.91 / 21.02–21.32 | 20.41–20.50 / 20.71–20.89 |
+| Leica | 3840×2160 | Motion | 19.36–19.53 / 19.62–20.73 | 18.52–19.45 / 19.00–20.36 | 18.51–20.01 / 18.84–21.11 | 18.32–19.42 / 19.38–20.84 |
+| 1M grid | 3840×2160 | Static | 46.74–47.24 / 47.83–49.04 | 46.39–47.31 / 47.55–49.92 | 45.29–45.88 / 48.42–48.81 | 45.21–46.32 / 46.70–46.78 |
+| 1M grid | 3840×2160 | Motion | 55.54–55.99 / 57.22–59.46 | 55.54–56.21 / 55.88–57.33 | 54.04–54.05 / 56.04–56.27 | 53.61–54.23 / 53.96–55.46 |
+| Leica | 7680×4320 | Static | 87.15–90.38 / 92.83–94.87 | 84.37–88.08 / 87.88–89.87 | 67.73–70.45 / 68.06–76.63 | 74.08–75.38 / 74.87–77.93 |
+| Leica | 7680×4320 | Motion | 86.16–90.47 / 89.24–92.15 | 83.09–84.79 / 85.10–92.59 | 67.81–69.62 / 69.37–72.41 | 73.34–74.54 / 76.90–77.44 |
+| 1M grid | 7680×4320 | Static | 121.46–122.77 / 123.67–125.35 | 121.43–122.34 / 122.83–124.87 | 107.26–108.25 / 108.13–110.38 | 108.45–111.35 / 108.62–112.33 |
+| 1M grid | 7680×4320 | Motion | 144.72–145.84 / 146.13–150.98 | 145.25–145.80 / 147.07–148.30 | 127.02–127.17 / 128.00–128.18 | 126.78–127.12 / 127.87–132.54 |
+| Horned Lizard sample | 7680×4320 | Static | 137.63 / 152.01 | 113.82 / 144.47 | 96.39 / 120.15 | 107.53 / 126.56 |
+| Horned Lizard sample | 7680×4320 | Motion | 108.85 / 113.76 | 105.29 / 106.37 | 85.98 / 90.38 | 91.92 / 97.27 |
+
+With a common budget of 16,000,000 pairs at 8K, Direct Exact reduced both
+tail percentiles against Flat Exact and Flat Adaptive in both runs on
+Leica and the 1M grid, and in the single Horned Lizard run. The Horned
+Lizard sample peaked at 536,082 flat pairs under that common budget. On
+the grid, the first moving run reduced binning p95 from 63.62 ms in Flat
+Exact to 37.54 ms in Direct Exact. Raster p95 rose from 43.66 to 51.90 ms
+and total GPU p95 fell from 144.72 to 127.17 ms. At 4K, Direct Adaptive
+reduced both percentiles on the grid in both runs. The equivalent Leica
+comparison regressed moving p99 in both runs. At 1080p and 1440p,
+improvements on the grid and regressions on Leica varied by policy and
+camera phase.
+
+### 8K pair-budget sensitivity
+
+Leica requested up to 161,352 flat pairs at 8K, about 1% of the original
+budget. A common budget of 262,144 kept every measured frame tiled. With
+the smaller budget, Direct Exact regressed moving p95 and p99 against Flat
+Adaptive in both runs. Direct Adaptive also had a 62.24 ms moving p99
+against 56.19 ms for Flat Adaptive in the first run. The second run's
+static p99 varied from 126.34 to 216.05 ms across the four policies while
+their p95 ranged from 75.20 to 83.92 ms.
+
+The 1M grid's default 8,001,536-pair budget retained the Direct Adaptive
+advantage against Flat Adaptive. Across both poses and runs, p95 fell by
+6.9–12.3% and p99 by 1.6–26.4%. Direct Exact raised static p99 from
+172.49 to 185.24 ms against Flat Exact in the second run.
+
+| Scene | Pair capacity | Camera | Flat Exact | Flat Adaptive | Direct Exact | Direct Adaptive |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| Leica | 262,144 | Static | 58.49–83.92 / 59.04–182.86 | 58.82–79.23 / 60.86–126.34 | 60.42–75.20 / 61.41–139.87 | 57.39–81.79 / 59.39–216.05 |
+| Leica | 262,144 | Motion | 59.19–72.93 / 60.60–78.95 | 56.09–72.06 / 56.19–77.58 | 58.41–77.47 / 61.44–90.68 | 57.47–70.51 / 62.24–76.61 |
+| 1M grid | 8,001,536 | Static | 109.11–135.10 / 109.22–172.49 | 109.25–142.05 / 110.38–209.36 | 100.67–132.25 / 102.84–185.24 | 101.71–124.63 / 108.57–154.03 |
+| 1M grid | 8,001,536 | Motion | 157.23–164.18 / 162.36–169.77 | 151.19–169.70 / 163.53–172.99 | 136.16–148.04 / 143.57–151.93 | 140.12–150.21 / 144.30–155.71 |
+
+Keep flat as the default. Any later automatic selection needs evidence
+across workloads and budgets, even at a fixed 7680×4320 extent.
+
+### Overflow and reproduction
+
+Every timed frame across the 17 timing runs used tiled raster and HgiMetal
+GPU copy with zero renderer image readbacks and zero bridge downloads.
+The four policies matched viewport RGBA8 at all 51 sampled poses.
+
+Separate HgiMetal runs with Metal API validation exercised the three
+capacity checks. Leica at 512×512 and 256 pairs overflowed the coarse
+budget. At 11,264 pairs, the padded-span check rejected all Direct Adaptive
+frames and all but one Direct Exact frame, which exceeded the coarse budget
+first. The 32×32 fixture with 128 splats generated 128 coarse pairs and 512
+logical child pairs, isolating the child-list overflow at 256 pairs.
+Another 32×32 fixture generated 200 coarse and 200 logical child pairs.
+Those logical counts fit a 256-pair budget, while the padded spans needed
+800 index slots and only 768 fit. A 512-pair run confirmed both counts
+and selected tiled raster.
+Exact and Adaptive produced the same viewport RGBA8 captures as the complete
+GPU sorted stream at every sampled overflow pose. The three native overflow
+cases and the sparse 17-pose case passed color, depth, `primId` and
+`instanceId` comparisons with Metal API and shader validation. Seven
+focused CTest cases passed, including HgiMetal AOVs, Hydra settings, and
+Metal Gaussian shader, ABI, image, compute and residency tests.
+
+The raw phase reports, viewport captures, build logs and reproduction patch
+are local under `build/v018-hgimetal-child-lists/`. Apply
+`prototype-hgimetal.patch` to `5951064` and build Release with Hydra and
+the HgiMetal bridge against the local OpenUSD 26.08 SDK. The local
+`run-host.sh` uses the [install-tree benchmark runner](../guides/benchmarking.md#metal-hgimetal-host-comparison)
+to compare the four policies, and the capture provenance records the SDK
+configuration, renderer library and scene hashes.
+
 ## High-resolution HgiVulkan Gaussian baseline — 2026-11-29
 
 The Windows Release build used `29f0ade` with the Hydra tile pair capacity

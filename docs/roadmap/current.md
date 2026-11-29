@@ -8,9 +8,11 @@ Deferred work and future milestones are in the [backlog](backlog.md).
 
 ## v0.18.0 — High-resolution Gaussian tiles
 
-- Validate the [Metal direct child-list prototype](../reports/delivery-history.md#metal-compact-gaussian-child-lists--2026-11-29)
-  on representative HgiMetal scenes. Compare p95 and p99 with flat Exact and
-  Adaptive on the same camera sequences, prioritizing 8K and checking where
-  4K benefits repeat. Exercise coarse, child-list, and padded-span overflow
-  and profile 1080p and 1440p before choosing a scheduling policy. See the
+- Evaluate whether Metal can select direct child lists from the 8K workload
+  and tile-pair budget. Keep flat scheduling as the default while testing a
+  selector for repeatable p95 and p99 gains on sparse and dense HgiMetal
+  scenes. Preserve viewport image parity and the complete GPU sorted draw
+  on coarse, child-list, and padded-span overflow. See the
+  [host validation](../reports/delivery-history.md#hgimetal-direct-gaussian-child-list-validation--2026-11-29)
+  and the
   [Gaussian design](../design/gaussian-rendering.md#high-resolution-hierarchical-tiles).
