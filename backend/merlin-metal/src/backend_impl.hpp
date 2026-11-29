@@ -103,6 +103,7 @@ private:
     id<MTLTexture> gaussian_color = nil;
     id<MTLTexture> opaque_scene_color = nil;
     id<MTLTexture> opaque_scene_depth = nil;
+    id<MTLTexture> shadow_depth = nil;
     id<MTLTexture> depth;
     id<MTLTexture> prim_id;
     id<MTLTexture> instance_id;
@@ -326,6 +327,10 @@ private:
   void EncodeRender(id<MTLCommandBuffer> command, FrameContext& frame,
       const render::RenderRequest& request, FrameBuild& build);
 
+  void EncodeForwardShadow(id<MTLCommandBuffer> command, FrameContext& frame,
+      const extraction::FrameSnapshot& snapshot,
+      const render::ForwardDirectionalShadow& shadow, FrameBuild& build);
+
   void EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
       const FrameContext& frame, const render::RenderRequest& request,
       FrameBuild& build, const render::ForwardLighting& lighting,
@@ -378,6 +383,7 @@ private:
   id<MTLLibrary> gaussian_library_;
   id<MTLSamplerState> presentation_sampler_;
   id<MTLRenderPipelineState> pipeline_;
+  id<MTLRenderPipelineState> shadow_pipeline_;
   id<MTLRenderPipelineState> dome_pipeline_;
   id<MTLTexture> disabled_specular_environment_;
   id<MTLTexture> disabled_opaque_scene_depth_;

@@ -8,7 +8,8 @@ render::ForwardLighting Renderer::Impl::PrepareForwardLighting(
     const RenderRequest& request) const {
   try {
     return render::PrepareForwardLighting(*request.snapshot,
-        environment_lighting_.coefficients, request.forward_lighting);
+        environment_lighting_.coefficients, request.forward_lighting,
+        render::UsesForwardSurfaceLighting(request.mesh_display.mode, request.debug_view));
   } catch (const render::RendererError& error) {
     throw RendererError(RendererErrorCode::InvalidRequest,
         error.operation(), error.what());
@@ -801,9 +802,7 @@ bool Renderer::Impl::IsTransmissiveDraw(const extraction::DrawRecord& draw) cons
 
 bool Renderer::Impl::NeedsOpaqueSceneCapture(const RenderRequest& request) const {
   const auto display = request.mesh_display.mode;
-  if (!render::DrawMeshSurfaces(display) || display == render::MeshDisplayMode::Geometry ||
-      display == render::MeshDisplayMode::HiddenSurfaceWireframe ||
-      request.debug_view != render::DebugView::None) {
+  if (!render::UsesForwardSurfaceLighting(display, request.debug_view)) {
     return false;
   }
   // Check materials first to keep ordinary GPU-driven frames free of a
@@ -1025,8 +1024,40 @@ void Renderer::Impl::RecordForwardMeshes(VkCommandBuffer command, FrameContext& 
   }
 }
 
+void Renderer::Impl::RecordForwardShadow(VkCommandBuffer command,
+    const render::ForwardDirectionalShadow& shadow) {
+  const auto& target = active_target_->shadow;
+  VkClearValue clear{};
+  clear.depthStencil.depth = 1.0F;
+  VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+  pass.renderPass = target.render_pass;
+  pass.framebuffer = target.framebuffer;
+  pass.renderArea.extent = {render::kForwardShadowMapSize, render::kForwardShadowMapSize};
+  pass.clearValueCount = 1;
+  pass.pClearValues = &clear;
+  vkCmdBeginRenderPass(command, &pass, VK_SUBPASS_CONTENTS_INLINE);
+  vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, target.pipeline);
+  for (const auto draw_index : shadow.casters) {
+    ++frame_counters_.mesh_cpu_draw_visit_count;
+    const auto& draw = draw_records_[draw_index];
+    const auto& geometry = geometry_slots_.at(geometry_records_[draw.geometry_index].mesh);
+    const auto vertex_buffer = vertex_arena_.buffer(geometry.vertices.block);
+    vkCmdBindVertexBuffers(command, 0, 1, &vertex_buffer, &geometry.vertices.offset);
+    vkCmdBindIndexBuffer(command, index_arena_.buffer(geometry.indices.block),
+        geometry.indices.offset, VK_INDEX_TYPE_UINT32);
+    const auto matrix = render::MultiplyForwardMatrices(shadow.world_to_shadow,
+        instance_records_[draw.instance_index].transform);
+    vkCmdPushConstants(command, target.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(matrix), &matrix);
+    vkCmdDrawIndexed(command, geometry.index_count, 1, 0, 0, 0);
+  }
+  vkCmdEndRenderPass(command);
+}
+
 void Renderer::Impl::RecordFrame(VkCommandBuffer command, FrameContext& frame,
-    const RenderRequest& request) {
+    const RenderRequest& request, const render::ForwardLighting& lighting) {
+  if (lighting.shadow) {
+    RecordForwardShadow(command, *lighting.shadow);
+  }
   const auto& clear_color = request.clear_color;
   const auto& dome = request.forward_lighting.dome;
   const auto& cpu_readback_aovs = frame.cpu_readback_aovs;

@@ -40,6 +40,7 @@ if(EXISTS "${_headless}")
       "${_stage_dir}/${MERLIN_INSTALL_BINDIR}/shaders/v${MERLIN_SHADER_ARTIFACT_SCHEMA_VERSION}")
   foreach(_shader_file
       triangle.vert.spv triangle.frag.spv
+      forward-shadow.vert.spv forward-shadow.vert.spv.reflection.json
       gaussian.vert.spv gaussian.frag.spv
       gaussian-id.vert.spv gaussian-id.frag.spv
       triangle.bindless.vert.spv triangle.bindless.frag.spv
@@ -169,7 +170,7 @@ if(MERLIN_EXPECTED_METAL)
       message(FATAL_ERROR "Installed ${_library} metallib checksum differs")
     endif()
   endforeach()
-  foreach(_entry forward.vertex forward.conventional forward.argument-buffer
+  foreach(_entry forward.vertex forward.shadow-vertex forward.conventional forward.argument-buffer
       forward.opaque-conventional forward.opaque-argument-buffer forward.opaque-gpu-scene
       forward.gpu-scene-vertex forward.gpu-scene-fragment forward.color-convert
       presentation.vertex presentation.fragment)

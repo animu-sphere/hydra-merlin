@@ -471,11 +471,38 @@ int main(int argc, char** argv) try {
   std::cout << mode << ": opaque scene refraction, HDR color, miss and AOVs passed\n";
   identities.pop_back();
 
+  auto validation_messages = renderer->statistics().validation_messages;
+  renderer.reset();
+  renderer.emplace(options);
+  merlin::render::GpuScenePackingState shadow_packing(capacities);
+  identities.push_back({18, 24});
+  const std::vector<merlin::render::GpuMaterialBinding> shadow_bindings(2);
+  request.forward_lighting.dome.reset();
+  request.debug_view = merlin::render::DebugView::None;
+  completion = 0;
+  merlin::tests::VerifyForwardDirectionalShadows([&](auto snapshot) {
+    request.snapshot = std::move(snapshot);
+    request.output_transform = linear;
+    if (scene) {
+      request.gpu_scene_update = std::make_shared<merlin::render::GpuScenePackedFrameUpdate>(
+          shadow_packing.Apply(*request.snapshot, completion, completion,
+              {placements, identities, shadow_bindings}));
+    }
+    const auto result = renderer->Resolve(renderer->Submit(request));
+    completion = result.completion_value;
+    if ((scene && result.counters.gpu_scene_draw_count != request.snapshot->draws.size()) ||
+        (mode == "gpu-driven" && result.counters.gpu_driven_indirect_draw_count == 0)) {
+      throw std::runtime_error("shadow fixture fell back from the selected Forward path");
+    }
+    return result;
+  }, false);
+  std::cout << mode << ": directional shadows, caster updates and stable AOVs passed\n";
+  identities.pop_back();
+
   // Surface geometry views on the same Forward entry. Each fixture case is a
   // fresh source, so a fresh renderer keeps its geometry at arena offset 0.
   std::uint64_t surface_source{};
   std::optional<merlin::render::GpuScenePackingState> surface_packing;
-  std::uint64_t validation_messages{};
   const auto surface = merlin::tests::VerifySurfaceGeometryViews(
       [&](std::shared_ptr<const merlin::extraction::FrameSnapshot> snapshot,
           merlin::render::DebugView view) {

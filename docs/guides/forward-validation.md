@@ -64,6 +64,10 @@ mirrored and double-sided frames, the derivative frame and the disabled map
 without texture coordinates. The usdview normals fixture adds the same
 normal-map probes through UsdPreviewSurface.
 
+The native light fixtures also check a directional shadow cast by an occluded
+mesh. They verify per-light attenuation, caster motion, the opaque caster
+policy, exact depth and ID parity, and restoration after disabling the shadow.
+
 ## Vulkan host gates
 
 Run the focused lighting fixtures in a Vulkan/Hydra build with testusdview
@@ -96,6 +100,10 @@ distant light. It checks the Stinson Beach background and verifies that
 The same gate edits a point-mode `SphereLight` through point and spot phases.
 It checks cone softness against the expected center intensity and requires
 exact image recovery after a rejected cone edit or a restored orientation.
+The `directional-shadow-*.png` captures exercise a live edit of USD
+`inputs:shadow:enable` on an angled red distant light. The receiver loses the
+red contribution in shadow, retains green fill, and recovers the original
+image when shadows are disabled again.
 
 ### External scene
 

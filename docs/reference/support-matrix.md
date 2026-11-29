@@ -148,7 +148,8 @@ between separately produced OpenUSD SDKs remain the operator's responsibility.
 | High-resolution Metal Gaussian tiles | Experimental | Opt-in direct child lists at 7680×4320 with a 16,000,000-pair effective budget. Apple M3 HgiMetal captures matched flat viewport RGBA8 in both bounds modes. The selected schedule and GPU overflow reason are reported per frame. [Settings and fallback](../design/gaussian-rendering.md#high-resolution-hierarchical-tiles) |
 | CPU Catmull–Clark (OpenSubdiv) | Experimental | Uniform CPU refinement, enabled by default for Hydra and opt-in for standalone builds. See [Subdivision](#subdivision). |
 | GPU subdivision | Unsupported | Unavailable on Vulkan and Metal. |
-| Shadows, alpha blending, and production culling | Unsupported | Unavailable; supported Forward light types and limits are below. Basic Mesh and Gaussian ID picking is available |
+| Directional Forward shadows | Experimental | One enabled directional light with opaque Mesh casters on Vulkan and Metal. Windows Vulkan passes all four native Forward modes. usdview Tier 0 and HgiVulkan match all four shadow captures. Metal shader source and reflection checks pass. Apple GPU execution is pending. See [Directional shadows](../design/forward-lighting.md#directional-shadows). |
+| Alpha blending and production culling | Unsupported | Basic Mesh and Gaussian ID picking is available. |
 | Vulkan/Hgi low-copy host presentation | Validated (GPU copy); Unsupported (direct sharing) | Selected color/depth/ID GPU copy is available with the validated HgiVulkan packages; CPU readback/upload remains the universal fallback. Non-color RenderBuffer Map downloads the current Hgi target only when a CPU consumer requests it. Same-device direct sharing is explicitly rejected as `public-texture-import-unavailable` on OpenUSD 26.05/26.08, and other external interop is unsupported. |
 | Houdini, Husk, Hydra 1, and Maya integration packages | Unsupported | Unavailable |
 
@@ -165,10 +166,10 @@ they are not implied to work by the availability of the surrounding adapter.
 
 - The native diagnostic profile uses one unshadowed directional source and
   the packaged diffuse SH environment. Explicit Forward uses up to eight
-  unshadowed directional, point and spot sources in stable handle order.
+  directional, point and spot sources in stable handle order.
   Hydra accepts point-mode `SphereLight`, including `ShapingAPI` cone angle
   and softness, and selects one Radiance HDR dome in scene-path order.
-  Area lighting, focus and IES shaping, shadows, and multiple-dome lighting
+  Area lighting, focus and IES shaping, and multiple-dome lighting
   remain unsupported. Spot lighting passes image checks on all four Windows
   Vulkan Forward paths and in usdview Tier 0 and HgiVulkan. Apple M3 passes the
   native spot fixture with Metal API and shader validation and the usdview

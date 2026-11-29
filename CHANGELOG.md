@@ -8,6 +8,18 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+### Added
+
+- Vulkan and Metal Forward render shadows from one enabled directional light
+  using opaque mesh casters. Hydra reads USD `DistantLight` with
+  `ShadowAPI` and `inputs:shadow:enable`. The shadow attenuates that light's
+  direct diffuse and specular terms and preserves camera depth and picking.
+
+### Changed
+
+- Forward shadow data changes the backend contract to 20 and the shader ABI to
+  29. Rebuild SDK consumers and shader artifacts together.
+
 ## [0.18.0] - 2026-11-29
 
 ### Added

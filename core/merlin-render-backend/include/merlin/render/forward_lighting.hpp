@@ -9,6 +9,7 @@ struct ForwardLightingSettings;
 struct ForwardDomeLight;
 inline constexpr std::size_t kForwardAdditionalLightCount = 7;
 inline constexpr std::size_t kForwardDirectLightCount = kForwardAdditionalLightCount + 1;
+inline constexpr std::uint32_t kForwardShadowMapSize = 1024;
 
 struct alignas(16) DomeDrawConstants {
   Mat4 clip_to_environment;
@@ -33,6 +34,13 @@ struct ForwardDirectionalLighting {
 [[nodiscard]] ForwardDirectionalLighting ExtractForwardDirectionalLighting(
     const extraction::FrameSnapshot& snapshot);
 
+struct ForwardDirectionalShadow {
+  Mat4 world_to_shadow;
+  // X is the one-based light slot. Y/Z are the texel size in world/depth units.
+  Vec4 parameters;
+  std::vector<std::size_t> casters;
+};
+
 struct ForwardLighting {
   // Direct light XYZ is a direction or a position as indicated by the
   // positional light mask in policy.w.
@@ -50,12 +58,13 @@ struct ForwardLighting {
   // or -1 for a point light. Only read for positional lights.
   std::array<Vec4, kForwardDirectLightCount> spot_light_cones{};
   std::array<float, kForwardDirectLightCount> spot_light_inner_angles{};
+  std::optional<ForwardDirectionalShadow> shadow;
 };
 
 [[nodiscard]] ForwardLighting PrepareForwardLighting(
     const extraction::FrameSnapshot& snapshot,
     const std::array<Vec4, 9>& default_environment,
-    const ForwardLightingSettings& settings);
+    const ForwardLightingSettings& settings, bool prepare_shadows = true);
 
 // Column-major draw transforms and inverse-transpose normals. Singular
 // transforms retain the diagnostic identity normal basis.
@@ -127,6 +136,10 @@ template <typename Constants>
   result.clip_to_world = lighting.clip_to_world;
   result.spot_light_cones = lighting.spot_light_cones;
   result.spot_light_inner_angles = lighting.spot_light_inner_angles;
+  if (lighting.shadow) {
+    result.world_to_shadow = lighting.shadow->world_to_shadow;
+    result.shadow_parameters = lighting.shadow->parameters;
+  }
   return result;
 }
 

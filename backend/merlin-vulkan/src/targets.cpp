@@ -468,6 +468,81 @@ void Renderer::Impl::DestroyOpaqueSceneTarget(OpaqueSceneTarget& target) noexcep
   target = {};
 }
 
+bool Renderer::Impl::EnsureShadowTarget(RenderTarget& target) {
+  VkFormatProperties properties{};
+  vkGetPhysicalDeviceFormatProperties(physical_device_, kDepthFormat, &properties);
+  constexpr auto required = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+      VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+  if ((properties.optimalTilingFeatures & required) != required) {
+    return false;
+  }
+
+  auto& shadow = target.shadow;
+  constexpr auto extent = render::kForwardShadowMapSize;
+  try {
+    shadow.depth = CreateImage(extent, extent, kDepthFormat,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        shadow.memory);
+    shadow.view = CreateImageView(shadow.depth, kDepthFormat, VK_IMAGE_ASPECT_DEPTH_BIT);
+    const VkAttachmentDescription attachment{0, kDepthFormat, VK_SAMPLE_COUNT_1_BIT,
+        VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE,
+        VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkAttachmentReference depth{0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.pDepthStencilAttachment = &depth;
+    const VkSubpassDependency dependency{0, VK_SUBPASS_EXTERNAL,
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        VK_ACCESS_SHADER_READ_BIT, 0};
+    VkRenderPassCreateInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    pass.attachmentCount = 1;
+    pass.pAttachments = &attachment;
+    pass.subpassCount = 1;
+    pass.pSubpasses = &subpass;
+    pass.dependencyCount = 1;
+    pass.pDependencies = &dependency;
+    Check(vkCreateRenderPass(device_, &pass, nullptr, &shadow.render_pass),
+        "create Forward shadow pass");
+
+    VkFramebufferCreateInfo framebuffer{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    framebuffer.renderPass = shadow.render_pass;
+    framebuffer.attachmentCount = 1;
+    framebuffer.pAttachments = &shadow.view;
+    framebuffer.width = extent;
+    framebuffer.height = extent;
+    framebuffer.layers = 1;
+    Check(vkCreateFramebuffer(device_, &framebuffer, nullptr, &shadow.framebuffer),
+        "create Forward shadow framebuffer");
+
+    const VkPushConstantRange matrix{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Mat4)};
+    VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    layout.pushConstantRangeCount = 1;
+    layout.pPushConstantRanges = &matrix;
+    Check(vkCreatePipelineLayout(device_, &layout, nullptr, &shadow.layout),
+        "create Forward shadow pipeline layout");
+    shadow.pipeline = CreateShadowPipeline(target);
+  } catch (...) {
+    DestroyShadowTarget(shadow);
+    throw;
+  }
+  return true;
+}
+
+void Renderer::Impl::DestroyShadowTarget(ShadowTarget& shadow) noexcept {
+  vkDestroyPipeline(device_, shadow.pipeline, nullptr);
+  vkDestroyPipelineLayout(device_, shadow.layout, nullptr);
+  vkDestroyFramebuffer(device_, shadow.framebuffer, nullptr);
+  vkDestroyRenderPass(device_, shadow.render_pass, nullptr);
+  vkDestroyImageView(device_, shadow.view, nullptr);
+  vkDestroyImage(device_, shadow.depth, nullptr);
+  if (shadow.memory != VK_NULL_HANDLE) {
+    memory_budget_.Free(shadow.memory);
+  }
+  shadow = {};
+}
+
 void Renderer::Impl::DestroyTarget(RenderTarget& target) noexcept {
   if (device_ == VK_NULL_HANDLE) {
     return;
@@ -531,6 +606,7 @@ void Renderer::Impl::DestroyTarget(RenderTarget& target) noexcept {
     vkDestroyRenderPass(device_, target.render_pass, nullptr);
   }
   DestroyOpaqueSceneTarget(target.opaque_scene);
+  DestroyShadowTarget(target.shadow);
   if (target.instance_id_view != VK_NULL_HANDLE) {
     vkDestroyImageView(device_, target.instance_id_view, nullptr);
   }

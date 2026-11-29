@@ -473,6 +473,8 @@ struct LightDescriptor {
   // Point and spot lights use the world translation. Spots emit along -Z.
   Mat4 transform;
   SpotLightCone spot_cone;
+  // Explicit Forward can select shadow-enabled directional lights.
+  bool shadow_enabled{};
 };
 
 struct RenderSettingsDescriptor {

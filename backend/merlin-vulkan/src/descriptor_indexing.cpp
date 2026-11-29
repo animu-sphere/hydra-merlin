@@ -49,8 +49,9 @@ DescriptorFallbackReason FindRequirementFailure(
       configuration.sampler_capacity) {
     return DescriptorFallbackReason::LimitPerStageSamplersInsufficient;
   }
-  if (limits.max_per_stage_descriptor_update_after_bind_sampled_images <
-      configuration.texture_capacity) {
+  const auto sampled_images = static_cast<std::uint64_t>(configuration.texture_capacity) +
+      configuration.additional_sampled_image_count;
+  if (limits.max_per_stage_descriptor_update_after_bind_sampled_images < sampled_images) {
     return DescriptorFallbackReason::LimitPerStageSampledImagesInsufficient;
   }
   // Standalone VK_DESCRIPTOR_TYPE_SAMPLER descriptors do not count against
@@ -66,8 +67,7 @@ DescriptorFallbackReason FindRequirementFailure(
       configuration.sampler_capacity) {
     return DescriptorFallbackReason::LimitDescriptorSetSamplersInsufficient;
   }
-  if (limits.max_descriptor_set_update_after_bind_sampled_images <
-      configuration.texture_capacity) {
+  if (limits.max_descriptor_set_update_after_bind_sampled_images < sampled_images) {
     return DescriptorFallbackReason::
         LimitDescriptorSetSampledImagesInsufficient;
   }

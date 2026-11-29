@@ -83,13 +83,115 @@ Vec4 PackSpotCone(const extraction::LightRecord& light, float& inner_angle) {
   return {axis.x, axis.y, axis.z, outer_angle};
 }
 
+std::optional<ForwardDirectionalShadow> PrepareDirectionalShadow(
+    const extraction::FrameSnapshot& snapshot, Vec4 axis, std::size_t light_slot) {
+  // Light-space depth increases along the emission direction. Choose the
+  // reference axis away from the pole so the orthonormal basis stays stable.
+  const auto cross = [](Vec3 a, Vec3 b) {
+    return Vec3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+  };
+  const Vec3 depth{-axis.x, -axis.y, -axis.z};
+  auto right = cross(std::abs(axis.y) < 0.9F ? Vec3{0, 1, 0} : Vec3{1, 0, 0}, depth);
+  const auto length = std::hypot(right.x, right.y, right.z);
+  right = {right.x / length, right.y / length, right.z / length};
+  const std::array basis{right, cross(depth, right), depth};
+  constexpr auto infinity = std::numeric_limits<double>::infinity();
+  std::array minimum{infinity, infinity, infinity};
+  std::array maximum{-infinity, -infinity, -infinity};
+  ForwardDirectionalShadow shadow;
+  for (std::size_t i = 0; i < snapshot.draws.size(); ++i) {
+    const auto& draw = snapshot.draws[i];
+    if (draw.instance_index >= snapshot.instances.size() ||
+        draw.geometry_index >= snapshot.geometries.size() ||
+        draw.material_index >= snapshot.materials.size()) {
+      continue;
+    }
+    const auto& instance = snapshot.instances[draw.instance_index];
+    const auto& mesh = snapshot.geometries[draw.geometry_index];
+    if (!instance.visible || !mesh.indices || mesh.indices->empty() || !mesh.vertices ||
+        mesh.vertices->empty()) {
+      continue;
+    }
+    auto bounds = mesh.position_bounds;
+    if (!bounds) {
+      // Native callers may supply snapshots directly, without cached bounds.
+      bounds = extraction::MeshPositionBounds{mesh.vertices->front().position,
+          mesh.vertices->front().position};
+      for (const auto& vertex : *mesh.vertices) {
+        const auto p = vertex.position;
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+          bounds.reset();
+          break;
+        }
+        bounds->minimum = {std::min(bounds->minimum.x, p.x),
+            std::min(bounds->minimum.y, p.y), std::min(bounds->minimum.z, p.z)};
+        bounds->maximum = {std::max(bounds->maximum.x, p.x),
+            std::max(bounds->maximum.y, p.y), std::max(bounds->maximum.z, p.z)};
+      }
+    }
+    const auto& m = instance.transform.values;
+    if (!bounds || m[3] != 0.0F || m[7] != 0.0F || m[11] != 0.0F || m[15] != 1.0F ||
+        !std::all_of(m.begin(), m.end(), [](float value) { return std::isfinite(value); })) {
+      continue;
+    }
+    const auto& lo = bounds->minimum;
+    const auto& hi = bounds->maximum;
+    for (std::size_t row = 0; row < basis.size(); ++row) {
+      const auto axis = basis[row];
+      const auto project = [&](std::size_t col) {
+        return double(axis.x) * m[col * 4] + double(axis.y) * m[col * 4 + 1] +
+            double(axis.z) * m[col * 4 + 2];
+      };
+      const std::array coefficients{project(0), project(1), project(2)};
+      const auto corner = [&](Vec3 positive, Vec3 negative) {
+        return project(3) + coefficients[0] * (coefficients[0] >= 0 ? positive.x : negative.x) +
+            coefficients[1] * (coefficients[1] >= 0 ? positive.y : negative.y) +
+            coefficients[2] * (coefficients[2] >= 0 ? positive.z : negative.z);
+      };
+      minimum[row] = std::min(minimum[row], corner(lo, hi));
+      maximum[row] = std::max(maximum[row], corner(hi, lo));
+    }
+    const auto& material = snapshot.materials[draw.material_index];
+    if (material.alpha_mode == AlphaMode::Opaque && !material.module &&
+        !IsForwardTransmissiveMaterial(material, mesh.has_texcoords)) {
+      shadow.casters.push_back(i);
+    }
+  }
+  if (shadow.casters.empty()) {
+    return std::nullopt;
+  }
+  // A square footprint gives equal world-space texel sizes. Pad the fitted
+  // bounds so the filter footprint stays inside the map at the fitted edges.
+  const double span = std::max({maximum[0] - minimum[0], maximum[1] - minimum[1], 1e-6});
+  const double texel = span / (kForwardShadowMapSize - 4);
+  const double xy_scale = 2.0 / (texel * kForwardShadowMapSize);
+  const double z_range = maximum[2] - minimum[2] + 4.0 * texel;
+  auto& clip = shadow.world_to_shadow.values;
+  for (std::size_t row = 0; row < basis.size(); ++row) {
+    const auto scale = row < 2 ? xy_scale : 1.0 / z_range;
+    clip[row] = static_cast<float>(scale * basis[row].x);
+    clip[row + 4] = static_cast<float>(scale * basis[row].y);
+    clip[row + 8] = static_cast<float>(scale * basis[row].z);
+    clip[row + 12] = static_cast<float>(row < 2
+            ? -0.5 * (minimum[row] + maximum[row]) * scale
+            : -(minimum[row] - 2.0 * texel) * scale);
+  }
+  if (!std::all_of(clip.begin(), clip.end(), [](float value) { return std::isfinite(value); }) ||
+      texel > std::numeric_limits<float>::max()) {
+    return std::nullopt;
+  }
+  shadow.parameters = {static_cast<float>(light_slot + 1), static_cast<float>(texel),
+      static_cast<float>(texel / z_range), 0.0F};
+  return shadow;
+}
+
 // Invert the frame transform once when positions must be reconstructed in
 // Forward fragments. Pivoting in double precision handles both camera types.
 Mat4 InvertViewProjection(const Mat4& matrix) {
   const auto invalid = [] {
     return RendererError(RendererErrorCode::InvalidRequest,
-        "prepare Forward positional lighting",
-        "Point and spot lighting require an invertible view-projection with a finite float inverse.");
+        "prepare Forward world positions",
+        "Point lights, spot lights and directional shadows require a finite float inverse of the view-projection.");
   };
   std::array<std::array<double, 8>, 4> rows{};
   for (std::size_t row = 0; row < 4; ++row) {
@@ -186,7 +288,7 @@ ForwardDirectionalLighting ExtractForwardDirectionalLighting(
 
 ForwardLighting PrepareForwardLighting(const extraction::FrameSnapshot& snapshot,
     const std::array<Vec4, 9>& default_environment,
-    const ForwardLightingSettings& settings) {
+    const ForwardLightingSettings& settings, bool prepare_shadows) {
   ForwardLighting result;
   const auto view_projection = MultiplyForwardMatrices(snapshot.projection, snapshot.view);
   result.clip_to_view_direction = ClipToViewDirection(view_projection);
@@ -212,6 +314,11 @@ ForwardLighting PrepareForwardLighting(const extraction::FrameSnapshot& snapshot
     const auto* source = lights[i];
     const bool positional = source->type != LightType::Directional;
     const auto light = positional ? PackPositionalLight(*source) : PackDirectionalLight(source);
+    if (prepare_shadows && !positional && source->shadow_enabled && source->intensity > 0.0F &&
+        (source->color.x > 0.0F || source->color.y > 0.0F || source->color.z > 0.0F)) {
+      result.shadow = PrepareDirectionalShadow(snapshot, light.direction_intensity, i);
+      prepare_shadows = false;
+    }
     if (positional) {
       positional_mask |= 1U << i;
       if (source->type == LightType::Spot) {
@@ -231,7 +338,7 @@ ForwardLighting PrepareForwardLighting(const extraction::FrameSnapshot& snapshot
   result.policy = {settings.dome ? 1.0F : 0.0F, 1.0F,
       count > 0 ? static_cast<float>(count - 1) : 0.0F,
       static_cast<float>(positional_mask)};
-  if (positional_mask != 0) {
+  if (positional_mask != 0 || result.shadow) {
     result.clip_to_world = InvertViewProjection(view_projection);
   }
   if (settings.dome) {

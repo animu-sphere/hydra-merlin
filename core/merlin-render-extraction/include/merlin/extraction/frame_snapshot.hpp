@@ -22,6 +22,11 @@ struct DrawVertex {
   Vec4 tangent{};
 };
 
+struct MeshPositionBounds {
+  Vec3 minimum;
+  Vec3 maximum;
+};
+
 // Snapshot records are keyed by the serialized RenderWorld handle value, which
 // packs the slot index and generation, plus the resource revision. A reused
 // slot therefore never aliases a retired resource, and consumers may cache GPU
@@ -64,6 +69,7 @@ struct GeometryRecord {
   std::uint32_t degenerate_tangent_count{};
   std::uint32_t unresolved_tangent_count{};
   std::uint32_t tangent_handedness_conflicts{};
+  std::optional<MeshPositionBounds> position_bounds;
 };
 
 struct GaussianRecord {
@@ -192,6 +198,7 @@ struct LightRecord {
   float intensity{1.0F};
   Mat4 transform;
   SpotLightCone spot_cone;
+  bool shadow_enabled{};
 };
 
 // Incremental resource changes between two snapshots from the same

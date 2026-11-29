@@ -17,7 +17,7 @@
 
 namespace merlin::vulkan::shader_abi {
 
-inline constexpr std::uint32_t kVersion = 28;
+inline constexpr std::uint32_t kVersion = 29;
 inline constexpr std::uint32_t kArtifactSchemaVersion = 2;
 
 // Derived rather than spelled out so a schema bump cannot leave the runtime
@@ -63,6 +63,8 @@ struct alignas(16) MaterialConstants {
   Mat4 clip_to_world;
   std::array<Vec4, render::kForwardDirectLightCount> spot_light_cones;
   std::array<float, render::kForwardDirectLightCount> spot_light_inner_angles;
+  Mat4 world_to_shadow;
+  Vec4 shadow_parameters;
 };
 
 // Table-backed Forward keeps indexed submission on the CPU while selecting a
@@ -488,7 +490,7 @@ static_assert(offsetof(DrawConstants, feature_mask) == 112);
 static_assert(offsetof(DrawConstants, prim_id) == 116);
 static_assert(offsetof(DrawConstants, instance_id) == 120);
 static_assert(offsetof(DrawConstants, texture_index) == 124);
-static_assert(sizeof(MaterialConstants) == 944);
+static_assert(sizeof(MaterialConstants) == 1024);
 static_assert(offsetof(MaterialConstants, specular_environment_scale) == 640);
 static_assert(offsetof(MaterialConstants, emissive_radiance) == 656);
 static_assert(offsetof(MaterialConstants, emissive_opacity_texture_resources) == 672);
@@ -497,6 +499,8 @@ static_assert(offsetof(MaterialConstants, transmission_factors) == 704);
 static_assert(offsetof(MaterialConstants, clip_to_world) == 720);
 static_assert(offsetof(MaterialConstants, spot_light_cones) == 784);
 static_assert(offsetof(MaterialConstants, spot_light_inner_angles) == 912);
+static_assert(offsetof(MaterialConstants, world_to_shadow) == 944);
+static_assert(offsetof(MaterialConstants, shadow_parameters) == 1008);
 static_assert(alignof(MaterialConstants) == 16);
 static_assert(offsetof(MaterialConstants, base_color) == 0);
 static_assert(offsetof(MaterialConstants, light_direction_intensity) == 16);
@@ -635,6 +639,8 @@ inline constexpr ResourceBinding kConventionalOpaqueSceneColor{
     1, 1, ResourceClass::SampledImage};
 inline constexpr ResourceBinding kConventionalOpaqueSceneDepth{
     1, 2, ResourceClass::SampledImage};
+inline constexpr ResourceBinding kConventionalShadowDepth{
+    1, 3, ResourceClass::SampledImage};
 inline constexpr ResourceBinding kBindlessSamplers{
     0, 0, ResourceClass::Sampler};
 inline constexpr ResourceBinding kBindlessTextures{
@@ -647,6 +653,8 @@ inline constexpr ResourceBinding kBindlessOpaqueSceneColor{
     2, 1, ResourceClass::SampledImage};
 inline constexpr ResourceBinding kBindlessOpaqueSceneDepth{
     2, 2, ResourceClass::SampledImage};
+inline constexpr ResourceBinding kBindlessShadowDepth{
+    2, 3, ResourceClass::SampledImage};
 inline constexpr ResourceBinding kGpuSceneGeometries{
     1, 1, ResourceClass::StorageBuffer};
 inline constexpr ResourceBinding kGpuSceneInstances{

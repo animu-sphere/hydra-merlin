@@ -83,6 +83,8 @@ struct DescriptorIndexingConfiguration {
   // Resources in addition to the bindless sampled-image table, excluding
   // standalone samplers and including fragment color attachments.
   std::uint32_t additional_per_stage_resource_count{};
+  // Sampled images declared in Forward sets outside the bindless table.
+  std::uint32_t additional_sampled_image_count{};
 };
 
 struct DescriptorIndexingSelection {

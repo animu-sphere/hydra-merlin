@@ -244,8 +244,8 @@ int main(int argc, char** argv) {
   try {
     Require(argc == 2 || argc == 4,
         "usage: shader-artifact-key-test manifest.json [artifact-count module-count]");
-    const auto expected_artifacts = argc == 4 ? std::stoul(argv[2]) : 33U;
-    const auto expected_modules = argc == 4 ? std::stoul(argv[3]) : 13U;
+    const auto expected_artifacts = argc == 4 ? std::stoul(argv[2]) : 34U;
+    const auto expected_modules = argc == 4 ? std::stoul(argv[3]) : 14U;
     const auto manifest = CompactJson(Read(argv[1]));
 
     RequireContractSemantics();
@@ -341,8 +341,9 @@ int main(int argc, char** argv) {
     // Conventional SPIR-V and Metal share one Forward module, bindless and
     // table-backed Forward, GPU-driven compute, GPU-driven Forward, and
     // Gaussian preparation, sorting, raster gather, tile binning, tile
-    // raster, raster, and the dome background own one each. The two dome
-    // entry points have distinct artifact keys and share a module identity.
+    // raster, raster, the dome background, mesh display and the Forward
+    // shadow depth pass own one each. Entry points within a module have
+    // distinct artifact keys and share a module identity.
     Require(module_identities.size() == expected_modules,
         "manifest contains " + std::to_string(module_identities.size()) +
             " module identities, expected " + std::to_string(expected_modules));

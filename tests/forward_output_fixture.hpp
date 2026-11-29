@@ -1,6 +1,7 @@
 #pragma once
 
 #include <merlin/core/render_world.hpp>
+#include <merlin/extraction/scene_extractor.hpp>
 #include <merlin/render/output_transform.hpp>
 
 #include <algorithm>
@@ -16,6 +17,105 @@ const auto& ForwardCounters(const auto& frame) {
     return frame.telemetry;
   else
     return frame.counters;
+}
+
+template <typename Render>
+void VerifyForwardDirectionalShadows(Render render, bool ndc_y_up) {
+  RenderWorld world;
+  extraction::SceneExtractor extractor;
+  MeshDescriptor quad;
+  quad.positions = {{-0.8F, -0.8F, 0.5F}, {0.8F, -0.8F, 0.5F},
+      {0.8F, 0.8F, 0.5F}, {-0.8F, 0.8F, 0.5F}};
+  quad.normals.assign(4, {0, 0, 1});
+  quad.indices = {0, 1, 2, 0, 2, 3};
+  quad.double_sided = true;
+  MaterialDescriptor surface;
+  surface.features = MaterialFeature::DirectionalLight;
+  surface.parameters.base_color = {0.75F, 0.5F, 0.25F, 1.0F};
+  const auto mesh = world.CreateMesh(quad);
+  InstanceDescriptor receiver;
+  receiver.mesh = mesh;
+  receiver.material = world.CreateMaterial(surface);
+  world.CreateInstance(receiver);
+  InstanceDescriptor caster = receiver;
+  caster.material = world.CreateMaterial(surface);
+  // The caster is behind the receiver from the camera's viewpoint. Its
+  // asymmetric footprint also checks the backend's shadow texture Y axis.
+  caster.transform.values[0] = caster.transform.values[5] = 0.25F;
+  caster.transform.values[12] = 0.3F;
+  caster.transform.values[13] = 0.36F;
+  caster.transform.values[14] = 0.3F;
+  const auto caster_handle = world.CreateInstance(caster);
+  LightDescriptor fill;
+  fill.color = {0, 1, 0};
+  world.CreateLight(fill);
+  LightDescriptor sun;
+  sun.color = {1, 0, 0};
+  const auto sun_handle = world.CreateLight(sun);
+  const auto frame = [&] {
+    extractor.Apply(world, world.Commit());
+    return render(extractor.snapshot());
+  };
+  const auto unshadowed = frame();
+  sun.shadow_enabled = true;
+  world.UpdateLight(sun_handle, sun, ChangeAspect::LightParameters);
+  const auto shadowed = frame();
+  const auto covered_y = ndc_y_up ? 20U : 43U;
+  const auto rgb = [](const auto& result, unsigned x, unsigned y) {
+    const auto pixel = y * result.color.row_pitch_bytes + x * 4;
+    return std::array{result.color.pixels[pixel], result.color.pixels[pixel + 1],
+        result.color.pixels[pixel + 2]};
+  };
+  const auto covered = rgb(shadowed, 41, covered_y);
+  const auto lit = rgb(unshadowed, 41, covered_y);
+  if (lit[0] < 180 || lit[1] < 120 || covered[0] > 1 || covered[1] != lit[1] ||
+      covered[2] != lit[2] || rgb(shadowed, 41, 63 - covered_y) != lit ||
+      shadowed.depth.pixels != unshadowed.depth.pixels ||
+      shadowed.prim_id.pixels != unshadowed.prim_id.pixels ||
+      shadowed.instance_id.pixels != unshadowed.instance_id.pixels) {
+    throw std::runtime_error("directional shadow did not isolate its light on the receiver");
+  }
+  if (frame().color.pixels != shadowed.color.pixels) {
+    throw std::runtime_error("directional shadow changed on a repeated frame");
+  }
+  caster.transform.values[12] = -0.3F;
+  world.UpdateInstance(caster_handle, caster, ChangeAspect::Transform);
+  const auto moved = frame();
+  if (rgb(moved, 41, covered_y) != lit || rgb(moved, 22, covered_y) != covered) {
+    throw std::runtime_error("directional shadow did not follow the caster transform");
+  }
+  surface.alpha_mode = AlphaMode::Masked;
+  world.UpdateMaterial(caster.material, surface, ChangeAspect::MaterialFeatures);
+  if (frame().color.pixels != unshadowed.color.pixels) {
+    throw std::runtime_error("masked caster was written into the opaque shadow map");
+  }
+  surface.alpha_mode = AlphaMode::Opaque;
+  world.UpdateMaterial(caster.material, surface, ChangeAspect::MaterialFeatures);
+  if (frame().color.pixels != moved.color.pixels) {
+    throw std::runtime_error("opaque caster did not return to the shadow map");
+  }
+  sun.shadow_enabled = false;
+  world.UpdateLight(sun_handle, sun, ChangeAspect::LightParameters);
+  if (frame().color.pixels != unshadowed.color.pixels) {
+    throw std::runtime_error("disabling the shadow did not restore the unshadowed image");
+  }
+  sun.transform.values[8] = 0.6F;
+  sun.transform.values[10] = 0.8F;
+  world.UpdateLight(sun_handle, sun, ChangeAspect::Transform);
+  const auto angled_unshadowed = frame();
+  sun.shadow_enabled = true;
+  world.UpdateLight(sun_handle, sun, ChangeAspect::LightParameters);
+  const auto angled = frame();
+  if (rgb(angled, 15, covered_y) != covered) {
+    throw std::runtime_error("directional shadow did not follow the light transform");
+  }
+  for (unsigned y = 12; y < 52; ++y) {
+    for (unsigned x = 30; x < 52; ++x) {
+      if (rgb(angled, x, y) != rgb(angled_unshadowed, x, y)) {
+        throw std::runtime_error("angled shadow map darkened an unoccluded receiver");
+      }
+    }
+  }
 }
 
 // Render a 64x64 linear patch on Z=0.5 with explicit lighting and no dome.

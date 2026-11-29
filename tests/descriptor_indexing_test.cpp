@@ -131,6 +131,23 @@ int main() {
       resource_overhead, features, overhead_limit);
   assert(exact_resource_limit.selected_backend == DescriptorBackend::Bindless);
 
+  auto image_overhead = configuration;
+  image_overhead.additional_sampled_image_count = 4;
+  const auto images = image_overhead.texture_capacity + image_overhead.additional_sampled_image_count;
+  auto image_limit = limits;
+  image_limit.max_per_stage_descriptor_update_after_bind_sampled_images = images - 1;
+  ExpectFallback(image_overhead, features, image_limit,
+      DescriptorFallbackReason::LimitPerStageSampledImagesInsufficient,
+      DescriptorFallbackCategory::Limit);
+  image_limit.max_per_stage_descriptor_update_after_bind_sampled_images = images;
+  image_limit.max_descriptor_set_update_after_bind_sampled_images = images - 1;
+  ExpectFallback(image_overhead, features, image_limit,
+      DescriptorFallbackReason::LimitDescriptorSetSampledImagesInsufficient,
+      DescriptorFallbackCategory::Limit);
+  image_limit.max_descriptor_set_update_after_bind_sampled_images = images;
+  assert(merlin::vulkan::SelectDescriptorBackend(image_overhead, features, image_limit)
+             .selected_backend == DescriptorBackend::Bindless);
+
   auto retained_samplers = configuration;
   retained_samplers.additional_sampler_allocation_count = 768;
   auto sampler_allocation_limit = limits;

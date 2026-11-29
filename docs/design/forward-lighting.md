@@ -60,6 +60,34 @@ position using the inverse view-projection prepared once per frame when a
 selected positional light is present. Invalid position, energy or spot cone
 parameters, and a non-invertible view-projection, raise `InvalidRequest`.
 
+## Directional shadows
+
+Explicit Forward gives the first enabled, nonzero directional light in stable
+light order a shadow map. The search covers the same eight direct-light slots
+used for shading. Native callers set `LightDescriptor::shadow_enabled` and
+`ForwardLightingSettings::explicit_lights`. Hydra reads `inputs:shadow:enable`
+on a USD `DistantLight` with `ShadowAPI`. Changing the light attribute updates
+its lighting record and preserves resident geometry.
+
+Core fits a square orthographic volume to the light-space bounds of visible
+Mesh draws. Bounds follow extracted geometry and instance transforms. The fit
+uses the scene rather than the camera frustum, so an occluded or off-camera mesh
+can still cast into view. Each backend renders a two-sided 1024 × 1024 depth map
+from opaque Mesh triangles. The shared Forward shader performs nine depth
+comparisons with receiver-plane bias. It uses the resulting visibility for that
+light's direct Lambert and GGX terms. Environment and emissive lighting use the
+existing evaluation. The opaque refraction capture uses the same shaded result.
+
+The pass runs for shaded surfaces ahead of color, depth and ID rendering.
+Camera AOVs continue to come from the main raster path. Vulkan uses conventional
+indexed submissions for the shadow pass and retains the selected Forward path
+for the camera pass. Shadow images are frame-owned and allocated on first use.
+Vulkan continues with unshadowed lighting when its depth attachment format
+cannot be sampled. The diagnostic profile, other direct lights, masked and
+transmissive casters, generated material casters and receivers, Gaussian
+shadows, shadow linking, and USD shadow color/distance/falloff are outside this
+profile. Large scene bounds can reduce shadow map detail.
+
 ## Shared implementation boundary
 
 `Merlin::RenderBackend` owns draw-matrix composition, inverse-transpose normal
@@ -324,9 +352,9 @@ For Hdx's intensity 15000, angle 0.53, exposure 0 and diffuse 1, the result
 is approximately 0.321, rather than a Lambert multiplier of 15000. No
 host-name/path heuristic or global exposure override participates.
 
-Forward evaluates that amplitude at the light's center direction, retaining
-the unshadowed directional approximation; it does not integrate an extended
-emitter at every shading normal. Diameters above 180 degrees require a broader
+Forward evaluates that amplitude at the light's center direction. The angular
+diameter affects the energy conversion and the shadow map uses the same center
+direction. Diameters above 180 degrees require a broader
 illumination model and are rejected. Missing parameters use UsdLux defaults:
 white, intensity/diffuse 1, exposure 0, angle 0.53 and normalize false.
 Malformed values, non-finite/negative energy and unrepresentable output produce
