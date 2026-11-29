@@ -17,14 +17,24 @@ jobs:
     name: Documentation checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.changes.outputs.docs_only }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          fetch-depth: 2
+
+      - name: Classify changed paths
+        id: changes
+        run: python3 scripts/ci-docs-only.py >> "$GITHUB_OUTPUT"
 
       - name: Check Markdown links and current roadmap
         run: python3 scripts/check-docs.py
 
   core:
     name: ${{ matrix.preset }} / ${{ matrix.os }} / ${{ matrix.build_type }}
+    needs: docs
+    if: ${{ !cancelled() && needs.docs.outputs.docs_only != 'true' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -86,6 +96,8 @@ jobs:
 
   materialx:
     name: MaterialX generation / ${{ matrix.os }} / ${{ matrix.build_type }}
+    needs: docs
+    if: ${{ !cancelled() && needs.docs.outputs.docs_only != 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:

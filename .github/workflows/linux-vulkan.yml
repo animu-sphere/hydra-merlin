@@ -14,8 +14,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    uses: ./.github/workflows/change-scope.yml
+
   lavapipe:
     name: Linux Vulkan / lavapipe / ${{ matrix.build_type }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
