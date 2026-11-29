@@ -352,9 +352,20 @@ extent across devices. The Windows Vulkan capability workflow's `gaussian`
 suite runs this comparison through HgiVulkan on the bundled Leica fixture and
 the generated one-million-particle scene.
 
+For high-resolution timing, set `MERLIN_GAUSSIAN_BENCHMARK_TILE_PAIR_CAPACITY`
+to use the same pair budget for both policies. Start with `16000000` at
+7680×4320 and check the effective capacity and requested pairs in the report.
+Set `MERLIN_GAUSSIAN_BENCHMARK_REQUIRE_TILED=1` to fail the run if any timed
+frame falls back to the GPU sorted stream or lacks GPU timestamps. Unset it
+when exercising overflow with a small budget such as `256`.
+`MERLIN_GAUSSIAN_BENCHMARK_IMAGE_FRAMES` can reduce the number of PNG pairs
+while preserving the full timing sequence. It defaults to the timing sample
+count and selects evenly spaced poses including both endpoints.
+
 The `gaussian-adaptive-sequence.json` report includes median, p95 and p99 GPU
-stages, rejection, pair, saturation and early-termination counters, and actual
-tiled or overflow frame counts. It compares viewport RGBA8 byte for byte and
+stages, rejection, pair budget, clamping, saturation and early-termination
+counters, and separate tiled and overflow frame counts. It verifies the
+requested render and screenshot dimensions, compares viewport RGBA8 byte for byte and
 reports maximum RGB and alpha error, RGB PSNR (`null` for identical RGB), mean
 8×8 luminance SSIM, and the peak and RMS change in signed RGB error between
 adjacent poses. Viewport alpha is after host composition. Measure Gaussian
