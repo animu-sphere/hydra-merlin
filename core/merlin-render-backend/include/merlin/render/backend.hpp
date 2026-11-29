@@ -19,8 +19,8 @@ namespace merlin::render {
 
 struct GpuScenePackedFrameUpdate;
 
-inline constexpr std::uint32_t kBackendContractVersion = 18;
-inline constexpr std::uint32_t kRendererSettingsSchemaVersion = 4;
+inline constexpr std::uint32_t kBackendContractVersion = 19;
+inline constexpr std::uint32_t kRendererSettingsSchemaVersion = 5;
 
 enum class BackendKind { Vulkan,
   Metal };
@@ -41,6 +41,10 @@ enum class GpuDrivenGaussianMode { Disabled,
   Require };
 enum class GaussianRasterPath { SortedStream,
   Tiled };
+enum class GaussianTileSchedule { None, Flat, DirectChildLists };
+enum class GaussianTileOverflowReason : std::uint32_t {
+  None = 0, FlatPairs = 1, CoarsePairs = 2, ChildPairs = 3, PaddedSpans = 4
+};
 enum class LightingMode { Diagnostic,
   Environment,
   Authored };
@@ -161,6 +165,28 @@ struct GpuDrivenIndexedSettings {
   return "unknown";
 }
 
+[[nodiscard]] constexpr std::string_view GaussianTileScheduleName(
+    GaussianTileSchedule schedule) noexcept {
+  switch (schedule) {
+  case GaussianTileSchedule::None: return "none";
+  case GaussianTileSchedule::Flat: return "flat";
+  case GaussianTileSchedule::DirectChildLists: return "direct-child-lists";
+  }
+  return "unknown";
+}
+
+[[nodiscard]] constexpr std::string_view GaussianTileOverflowReasonName(
+    GaussianTileOverflowReason reason) noexcept {
+  switch (reason) {
+  case GaussianTileOverflowReason::None: return "none";
+  case GaussianTileOverflowReason::FlatPairs: return "flat-pairs";
+  case GaussianTileOverflowReason::CoarsePairs: return "coarse-pairs";
+  case GaussianTileOverflowReason::ChildPairs: return "child-pairs";
+  case GaussianTileOverflowReason::PaddedSpans: return "padded-spans";
+  }
+  return "unknown";
+}
+
 // Gaussian execution policy. Enabled, the GPU prepares, sorts, and
 // rasterizes the frame's Gaussians instead of the CPU-sorted reference
 // stream; the raster path draws the sorted stream or bins it into screen
@@ -174,6 +200,8 @@ struct GpuDrivenGaussianSettings {
   std::uint32_t tile_pair_capacity{};
   // Use alpha-aware ellipse bounds in GPU tile binning. False selects Exact.
   bool adaptive_tile_bounds{};
+  // Opt in to direct child lists on the measured Metal tile profile.
+  bool high_resolution_tiles{};
 
   friend constexpr bool operator==(const GpuDrivenGaussianSettings&,
       const GpuDrivenGaussianSettings&) = default;
@@ -452,6 +480,10 @@ struct FrameTelemetry {
   // One when a backend uses floating-point Gaussian color accumulation.
   std::uint64_t gaussian_float_color_frame_count{};
   std::uint64_t gaussian_gpu_tile_raster_overflow_fallback_count{};
+  GaussianTileSchedule gaussian_gpu_tile_schedule{GaussianTileSchedule::None};
+  GaussianTileOverflowReason gaussian_gpu_tile_overflow_reason{GaussianTileOverflowReason::None};
+  // Logical fine-tile entries counted by Metal's direct child schedule.
+  std::uint64_t gaussian_gpu_tile_child_pair_count{};
   std::uint64_t gaussian_gpu_fallback_count{};
   // ABI-v1 persistent GPU Scene payload copied from a caller-packed update.
   // Backends record one native copy for each packed dirty range. Staging

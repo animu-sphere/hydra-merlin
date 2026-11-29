@@ -110,7 +110,7 @@ def testUsdviewInputFunction(appController):
             if event["gaussian_gpu_mode"] != "disabled":
                 expected += 32 + 32 * int(event["gaussian_resources"])
                 if event["gaussian_raster_path"] == "tiled":
-                    expected += 60
+                    expected += 68
             assert int(event["readback_bytes"]) == expected
         expected_maps = cpu_aovs
         if backend == "metal":

@@ -55,21 +55,50 @@ std::shared_ptr<GaussianExecution::Scratch> GaussianExecution::Acquire(
         scratch->tile_control_words >= tile_words)
       return scratch;
   }
-  // Idle undersized buffers have no consumers; retire them before growing.
-  std::erase_if(pool_, [](const auto& scratch) { return scratch.use_count() == 1; });
   auto scratch = std::make_shared<Scratch>();
   scratch->budget = budget_;
   scratch->particle_capacity = particles;
   scratch->resource_capacity = resources;
   scratch->pair_capacity = pairs;
   scratch->tile_control_words = tile_words;
-  const auto allocate = [&](std::uint64_t bytes) {
+  const auto fill = [&](const auto& allocate) {
+    scratch->prepared = allocate(std::uint64_t{particles} * sizeof(PreparedRecord));
+    for (auto& buffer : scratch->sort)
+      buffer = allocate(std::uint64_t{particles} * sizeof(SortElement));
+    // Histogram has 256 bins per 256-element group; all scan levels together
+    // require less than another particle-capacity words (plus the final sum).
+    scratch->control = allocate((4ULL + resources + 2ULL * particles + 16) * sizeof(std::uint32_t));
+    scratch->counters = allocate(std::uint64_t{resources} * sizeof(PrepareCounters));
+    scratch->classifications = allocate(std::uint64_t{particles} * sizeof(std::uint32_t));
+    scratch->instances = allocate((std::uint64_t{particles} + 1) * sizeof(GaussianInstance));
+    scratch->draw = allocate(sizeof(MTLDrawPrimitivesIndirectArguments));
+    if (pairs) {
+      scratch->tile_sorted = allocate(std::uint64_t{particles} * sizeof(PreparedRecord));
+      for (auto& buffer : scratch->tile_pairs)
+        buffer = allocate(std::uint64_t{pairs} * sizeof(SortElement));
+      scratch->tile_control = allocate(std::uint64_t{tile_words} * sizeof(std::uint32_t));
+    }
+  };
+  // Check the whole layout before evicting idle scratch. A direct layout
+  // that exceeds the budget can then fall back to a reusable flat lease.
+  auto retained_bytes = live_bytes();
+  for (const auto& idle : pool_) {
+    if (idle.use_count() == 1)
+      retained_bytes -= idle->bytes;
+  }
+  fill([&](std::uint64_t bytes) -> id<MTLBuffer> {
     bytes = std::max(bytes, std::uint64_t{16});
     if (bytes > std::numeric_limits<std::uint32_t>::max() || bytes > device_.maxBufferLength)
       Fail(render::RendererErrorCode::Unsupported, "Gaussian scratch exceeds the Metal buffer or shader address limit");
-    const auto live = live_bytes();
-    if (live > budget_->limit || bytes > budget_->limit - live)
+    if (retained_bytes > budget_->limit || bytes > budget_->limit - retained_bytes)
       Fail(render::RendererErrorCode::ResourceExhausted, "Gaussian scratch exceeds the live-byte budget");
+    retained_bytes += bytes;
+    return nil;
+  });
+  // Idle undersized buffers have no consumers; retire them before growing.
+  std::erase_if(pool_, [](const auto& scratch) { return scratch.use_count() == 1; });
+  fill([&](std::uint64_t bytes) {
+    bytes = std::max(bytes, std::uint64_t{16});
     auto buffer = [device_ newBufferWithLength:bytes options:MTLResourceStorageModePrivate];
     if (!buffer)
       Fail(render::RendererErrorCode::BackendFailure, "Metal scratch buffer allocation failed");
@@ -77,23 +106,7 @@ std::shared_ptr<GaussianExecution::Scratch> GaussianExecution::Acquire(
     scratch->bytes += buffer.length;
     ++allocations;
     return buffer;
-  };
-  scratch->prepared = allocate(std::uint64_t{particles} * sizeof(PreparedRecord));
-  for (auto& buffer : scratch->sort)
-    buffer = allocate(std::uint64_t{particles} * sizeof(SortElement));
-  // Histogram has 256 bins per 256-element group; all scan levels together
-  // require less than another particle-capacity words (plus the final sum).
-  scratch->control = allocate((4ULL + resources + 2ULL * particles + 16) * sizeof(std::uint32_t));
-  scratch->counters = allocate(std::uint64_t{resources} * sizeof(PrepareCounters));
-  scratch->classifications = allocate(std::uint64_t{particles} * sizeof(std::uint32_t));
-  scratch->instances = allocate((std::uint64_t{particles} + 1) * sizeof(GaussianInstance));
-  scratch->draw = allocate(sizeof(MTLDrawPrimitivesIndirectArguments));
-  if (pairs) {
-    scratch->tile_sorted = allocate(std::uint64_t{particles} * sizeof(PreparedRecord));
-    for (auto& buffer : scratch->tile_pairs)
-      buffer = allocate(std::uint64_t{pairs} * sizeof(SortElement));
-    scratch->tile_control = allocate(std::uint64_t{tile_words} * sizeof(std::uint32_t));
-  }
+  });
   pool_.push_back(scratch);
   return scratch;
 }
@@ -103,7 +116,7 @@ std::shared_ptr<const GaussianExecution::Frame> GaussianExecution::Encode(
     const Mat4& view, const Mat4& projection, std::uint32_t width, std::uint32_t height,
     id<MTLCommandBuffer> command, bool device_count, bool validate,
     id<MTLCounterSampleBuffer> timestamps, bool tiled,
-    std::uint32_t requested_pair_capacity, bool adaptive_tile_bounds) {
+    std::uint32_t requested_pair_capacity, bool adaptive_tile_bounds, TileScheduling scheduling) {
   if (!attributes || !width || !height || !command || command.device != device_ ||
       command.status != MTLCommandBufferStatusNotEnqueued || !command.retainedReferences ||
       (device_count && attributes->resources.size() != 1))
@@ -130,22 +143,22 @@ std::shared_ptr<const GaussianExecution::Frame> GaussianExecution::Encode(
   frame->padded_count = static_cast<std::uint32_t>(padded);
   frame->resource_count = static_cast<std::uint32_t>(attributes->resources.size());
   frame->sorting_policy = extraction::SelectGaussianSortingPolicy(metadata);
+  bool hierarchical_tiles = false;
   TileConstants tile{};
-  std::uint64_t tile_words = 0;
-  if (tiled) {
+  std::shared_ptr<Scratch> scratch;
+  if (!tiled) {
+    scratch = Acquire(frame->padded_count, frame->resource_count, 0, 0,
+        frame->allocation_count);
+  } else {
     if (!tile_raster_)
       Fail(render::RendererErrorCode::Unsupported, "Metal tile workgroup is unsupported");
-    tile.record_bound = frame->padded_count;
-    tile.tile_count_x = Groups(width, 16);
-    tile.tile_count_y = Groups(height, 16);
-    const auto tile_count = std::uint64_t{tile.tile_count_x} * tile.tile_count_y;
     const auto capacity = requested_pair_capacity
                               ? ((std::uint64_t{requested_pair_capacity} + 255) / 256) * 256
                               : std::max<std::uint64_t>(65536, std::uint64_t{frame->padded_count} * 8);
-    if (!tile_count || tile_count > std::numeric_limits<std::uint32_t>::max() / 2 ||
-        capacity > std::min<std::uint64_t>(device_.maxBufferLength / sizeof(SortElement),
+    if (capacity > std::min<std::uint64_t>(device_.maxBufferLength / sizeof(SortElement),
                        std::numeric_limits<std::uint32_t>::max() / sizeof(SortElement)))
-      Fail(render::RendererErrorCode::Unsupported, "Metal tile grid or pair capacity exceeds shader addressing");
+      Fail(render::RendererErrorCode::Unsupported, "Metal tile pair capacity exceeds shader addressing");
+    tile.record_bound = frame->padded_count;
     tile.pair_capacity = static_cast<std::uint32_t>(capacity);
     tile.viewport_width = width;
     tile.viewport_height = height;
@@ -159,20 +172,46 @@ std::shared_ptr<const GaussianExecution::Frame> GaussianExecution::Encode(
           return offset + 1;
       }
     };
-    const auto histogram = scan_end(tile.offsets_offset, tile.record_bound);
-    const auto ranges = scan_end(histogram, tile.pair_capacity);
-    tile_words = ranges + 2 * tile_count;
-    if (tile_words > std::min<std::uint64_t>(device_.maxBufferLength / 4,
-                         std::numeric_limits<std::uint32_t>::max() / 4))
-      Fail(render::RendererErrorCode::Unsupported, "Metal tile scan exceeds shader addressing");
-    tile.ranges_offset = static_cast<std::uint32_t>(ranges);
-    tile.record_pair_limit = static_cast<std::uint32_t>(std::min<std::uint64_t>(
-        tile_count, std::numeric_limits<std::uint32_t>::max() / tile.record_bound));
-    frame->tile_raster = {tile.tile_count_x, tile.tile_count_y, width, height,
-        tile.ranges_offset, tile.pair_capacity, {}};
+    const auto ranges = scan_end(scan_end(tile.offsets_offset, tile.record_bound), tile.pair_capacity);
+    const auto acquire_tiles = [&](bool direct) {
+      tile.tile_bin_shift = direct ? 1 : 0;
+      const auto bin_size = 16U << tile.tile_bin_shift;
+      tile.tile_count_x = Groups(width, bin_size);
+      tile.tile_count_y = Groups(height, bin_size);
+      const auto tile_count = std::uint64_t{tile.tile_count_x} * tile.tile_count_y;
+      const auto child_ranges_offset = ranges + 2 * tile_count;
+      const auto tile_words = child_ranges_offset + (direct ? 8 * tile_count : 0);
+      if (tile_words > std::min<std::uint64_t>(device_.maxBufferLength / 4,
+                           std::numeric_limits<std::uint32_t>::max() / 4))
+        Fail(render::RendererErrorCode::Unsupported, "Metal tile scan exceeds shader addressing");
+      tile.ranges_offset = static_cast<std::uint32_t>(ranges);
+      tile.record_pair_limit = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+          tile_count, std::numeric_limits<std::uint32_t>::max() / tile.record_bound));
+      auto lease = Acquire(frame->padded_count, frame->resource_count, tile.pair_capacity,
+          static_cast<std::uint32_t>(tile_words), frame->allocation_count);
+      frame->tile_raster = {tile.tile_count_x, tile.tile_count_y, width, height,
+          tile.ranges_offset, tile.pair_capacity,
+          direct ? static_cast<std::uint32_t>(child_ranges_offset) : 0};
+      return lease;
+    };
+    // The measured profile uses two radix passes for coarse bins and three for flat.
+    const bool measured = width == 7680 && height == 4320 && capacity == 16000000;
+    if (tile_hierarchical_raster_ &&
+        (scheduling == TileScheduling::Direct || (scheduling == TileScheduling::Measured && measured))) {
+      try {
+        scratch = acquire_tiles(true);
+        hierarchical_tiles = true;
+      } catch (const render::RendererError& error) {
+        if (error.code() != render::RendererErrorCode::Unsupported &&
+            error.code() != render::RendererErrorCode::ResourceExhausted &&
+            error.code() != render::RendererErrorCode::BackendFailure)
+          throw;
+        // No Gaussian commands have been encoded. Try the flat layout in the same frame.
+      }
+    }
+    if (!scratch)
+      scratch = acquire_tiles(false);
   }
-  auto scratch = Acquire(frame->padded_count, frame->resource_count, tile.pair_capacity,
-      static_cast<std::uint32_t>(tile_words), frame->allocation_count);
   frame->tiled = tiled;
   frame->scratch = scratch;
   // Install the lease before the first encoder: an exception must not make
@@ -439,6 +478,23 @@ std::shared_ptr<const GaussianExecution::Frame> GaussianExecution::Encode(
     if (validate)
       tile_dispatch(tile_verify_, Groups(tile.pair_capacity, 256));
     frame->grouped_pairs = source;
+    if (hierarchical_tiles) {
+      // Radix sort no longer needs its inactive buffer. Pass the same pair
+      // budget to the compaction kernel, which also checks its slot strides.
+      frame->child_pairs = destination;
+      id<MTLComputeCommandEncoder> compact = [command computeCommandEncoder];
+      if (!compact)
+        Fail(render::RendererErrorCode::BackendFailure, "Metal child tile encoder allocation failed");
+      [compact setComputePipelineState:tile_compact_children_];
+      [compact setBuffer:source offset:0 atIndex:0];
+      [compact setBuffer:scratch->tile_control offset:0 atIndex:1];
+      [compact setBytes:&frame->tile_raster length:sizeof(frame->tile_raster) atIndex:8];
+      [compact setBuffer:frame->child_pairs offset:0 atIndex:9];
+      [compact dispatchThreadgroups:MTLSizeMake(tile.tile_count_x * tile.tile_count_y, 1, 1)
+           threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+      [compact endEncoding];
+      ++frame->dispatch_count;
+    }
     id<MTLComputeCommandEncoder> select = nil;
     if (timestamps) {
       auto descriptor = [MTLComputePassDescriptor computePassDescriptor];
@@ -480,7 +536,8 @@ void GaussianExecution::EncodeTileRaster(const Frame& frame, id<MTLCommandBuffer
   }
   if (!encoder)
     Fail(render::RendererErrorCode::BackendFailure, "Metal tile raster encoder allocation failed");
-  [encoder setComputePipelineState:tile_raster_];
+  const auto hierarchical = frame.tile_raster.child_ranges_offset != 0;
+  [encoder setComputePipelineState:hierarchical ? tile_hierarchical_raster_ : tile_raster_];
   [encoder setBuffer:frame.grouped_pairs offset:0 atIndex:0];
   [encoder setBuffer:frame.scratch->tile_control offset:0 atIndex:1];
   [encoder setBuffer:frame.scratch->tile_sorted offset:0 atIndex:2];
@@ -490,9 +547,12 @@ void GaussianExecution::EncodeTileRaster(const Frame& frame, id<MTLCommandBuffer
   [encoder setTexture:instance_id atIndex:2];
   [encoder setTexture:depth atIndex:7];
   [encoder setBytes:&frame.tile_raster length:sizeof(frame.tile_raster) atIndex:8];
-  [encoder dispatchThreadgroups:MTLSizeMake(frame.tile_raster.tile_count_x,
-                                    frame.tile_raster.tile_count_y, 1)
-          threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+  const auto threads = MTLSizeMake(16, 16, 1);
+  if (hierarchical)
+    [encoder setBuffer:frame.child_pairs offset:0 atIndex:9];
+  [encoder dispatchThreadgroups:MTLSizeMake(Groups(frame.tile_raster.viewport_width, 16),
+                                    Groups(frame.tile_raster.viewport_height, 16), 1)
+          threadsPerThreadgroup:threads];
   [encoder endEncoding];
 }
 

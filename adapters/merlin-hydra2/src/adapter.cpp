@@ -289,6 +289,7 @@ std::string GaussianSettingsName(
          "/" +
          std::string(merlin::render::GaussianRasterPathName(settings.raster)) +
          (settings.adaptive_tile_bounds ? "/adaptive-bounds" : "") +
+         (settings.high_resolution_tiles ? "/high-resolution-tiles" : "") +
          (settings.tile_pair_capacity
                  ? "/tile-pair-capacity=" + std::to_string(settings.tile_pair_capacity)
                  : "");
@@ -354,6 +355,15 @@ ReadGaussianRenderSetting(const TfToken& key, const VtValue& value,
     settings.adaptive_tile_bounds = value.UncheckedGet<bool>();
     return std::nullopt;
   }
+  if (key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianHighResolutionTiles) {
+    if (!value.IsHolding<bool>()) {
+      return merlin::render::RendererSettingsValidationError{
+          "renderer-settings.invalid-gaussian-high-resolution-tiles",
+          "Gaussian high-resolution tiles must be on or off."};
+    }
+    settings.high_resolution_tiles = value.UncheckedGet<bool>();
+    return std::nullopt;
+  }
   if (key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianTilePairCapacity) {
     if (value.IsHolding<std::uint32_t>()) {
       settings.tile_pair_capacity = value.UncheckedGet<std::uint32_t>();
@@ -395,13 +405,14 @@ ReadGaussianRenderSetting(const TfToken& key, const VtValue& value,
 
 // The policy names come before the flags, so a host that passes both at
 // creation has the flags refine the names.
-const std::array<TfToken, 6>& GaussianRenderSettingKeys() {
-  static const std::array<TfToken, 6> keys{
+const std::array<TfToken, 7>& GaussianRenderSettingKeys() {
+  static const std::array<TfToken, 7> keys{
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianMode,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianRaster,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianEnabled,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianTiled,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianAdaptiveBounds,
+      HdMerlinRenderSettingsTokens->gpuDrivenGaussianHighResolutionTiles,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianTilePairCapacity};
   return keys;
 }
@@ -423,6 +434,9 @@ VtValue GaussianRenderSettingValue(const TfToken& key,
   }
   if (key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianAdaptiveBounds) {
     return VtValue(settings.adaptive_tile_bounds);
+  }
+  if (key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianHighResolutionTiles) {
+    return VtValue(settings.high_resolution_tiles);
   }
   if (key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianTilePairCapacity) {
     return VtValue(settings.tile_pair_capacity);
@@ -3225,6 +3239,13 @@ public:
                << result.telemetry.gaussian_gpu_raster_instance_count
                << " gaussian_gpu_tile_pair_capacity="
                << result.telemetry.gaussian_gpu_tile_pair_capacity
+               << " gaussian_gpu_tile_schedule="
+               << merlin::render::GaussianTileScheduleName(result.telemetry.gaussian_gpu_tile_schedule)
+               << " gaussian_gpu_tile_overflow_reason="
+               << merlin::render::GaussianTileOverflowReasonName(
+                      result.telemetry.gaussian_gpu_tile_overflow_reason)
+               << " gaussian_gpu_tile_child_pair_count="
+               << result.telemetry.gaussian_gpu_tile_child_pair_count
                << " gaussian_gpu_tile_requested_pair_count="
                << result.telemetry.gaussian_gpu_tile_requested_pair_count
                << " gaussian_gpu_tile_rejected_pair_count="
@@ -6079,6 +6100,9 @@ HdMerlinRenderDelegate::GetRenderSettingDescriptors() const {
           VtValue(false)},
       {"Gaussian adaptive tile bounds",
           HdMerlinRenderSettingsTokens->gpuDrivenGaussianAdaptiveBounds,
+          VtValue(false)},
+      {"Gaussian high-resolution tiles",
+          HdMerlinRenderSettingsTokens->gpuDrivenGaussianHighResolutionTiles,
           VtValue(false)},
       {"Forward exposure (EV)", HdMerlinRenderSettingsTokens->exposureEv, VtValue(0.0F)},
       {"Forward tone mapping", HdMerlinRenderSettingsTokens->toneMapping,

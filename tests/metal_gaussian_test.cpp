@@ -423,6 +423,8 @@ int RunTileOverflow() {
       const auto overflow = backend->Resolve(backend->Submit(request));
       Require(overflow.telemetry.gaussian_gpu_tile_raster_frame_count == 0 &&
                   overflow.telemetry.gaussian_gpu_tile_raster_overflow_fallback_count == 1 &&
+                  overflow.telemetry.gaussian_gpu_tile_schedule == render::GaussianTileSchedule::Flat &&
+                  overflow.telemetry.gaussian_gpu_tile_overflow_reason == render::GaussianTileOverflowReason::FlatPairs &&
                   overflow.telemetry.gaussian_gpu_tile_requested_pair_count >
                       overflow.telemetry.gaussian_gpu_tile_pair_capacity &&
                   overflow.telemetry.gaussian_gpu_tile_saturated_count == 0 &&

@@ -1,22 +1,22 @@
 # Versioned renderer settings
 
-**Last reviewed:** 2026-11-23
+**Last reviewed:** 2026-11-29
 
 `merlin::render::RendererSettings` is the configuration vocabulary shared by
 native viewport, Hydra/DCC adapters, headless tools, and renderer backends. It
 defines renderer meanings only: no OpenUSD token, DCC setting object, Vulkan
 enum, Metal object, or UI widget crosses this boundary.
 
-## v4 fields
+## v5 fields
 
-| Field | v4 meaning | Default |
+| Field | v5 meaning | Default |
 | --- | --- | --- |
-| `schema_version` | Exact settings ABI version | `4` |
+| `schema_version` | Exact settings ABI version | `5` |
 | `backend` | Automatic, Vulkan, or Metal selection request | `automatic` |
 | `presentation_mode` | Automatic, offscreen, native-window, or host delivery | `automatic` |
 | `render_path` | Conventional Forward or independently gated experimental Visibility | `forward` |
 | `gpu_driven_indexed` | Forward indexed submission policy, visibility mask, and independent visibility-mask/frustum culling controls | `disabled`, all bits visible, both culling stages enabled |
-| `gpu_driven_gaussian` | Gaussian execution policy: GPU preparation, sorting, and raster instead of the CPU-sorted stream, a raster path that draws the sorted stream or composites screen tiles in compute, and optional adaptive tile bounds | `disabled`, `sorted-stream`, Exact bounds |
+| `gpu_driven_gaussian` | GPU preparation, sorting, and raster policy with optional adaptive bounds and high-resolution tile scheduling | `disabled`, `sorted-stream`, Exact bounds, flat tiles |
 | `aov` | Selected renderer output | `color` |
 | `lighting_mode` | Diagnostic, environment, or authored-light policy | `diagnostic` |
 | `exposure_ev` | Lit Forward energy multiplier `2^EV`, bounded to `[-32, 32]` | `0` |
@@ -45,6 +45,8 @@ storage images or when tile binning overflows. Version 4 adds
 `gpu_driven_gaussian.adaptive_tile_bounds`, a per-frame boolean. Tiled
 execution uses the [raster contribution bound](gaussian-rendering.md#contribution-aware-culling-and-adaptive-bounds)
 when it is true. The default is Exact.
+Version 5 adds `gpu_driven_gaussian.high_resolution_tiles`, a per-frame
+opt-in to the [measured Metal profile](gaussian-rendering.md#high-resolution-hierarchical-tiles).
 
 Every current backend still rejects experimental Visibility until a selectable
 capability is added to `RendererCapabilities`. The same rule applies to values
@@ -102,19 +104,20 @@ native viewport applies the same field through its settings controls.
 
 ## Hydra render settings
 
-The Hydra render delegate translates host render settings into the v4
-Gaussian execution policy.
+The Hydra render delegate translates host render settings into the Gaussian
+execution policy.
 
 | Key | Values | Default | Listed |
 | --- | --- | --- | --- |
 | `merlin:gpuDrivenGaussian:enabled` | bool: on unless the mode is `disabled`; turning it on selects `prefer` and keeps `require` | `false` | Yes |
 | `merlin:gpuDrivenGaussian:tiled` | bool: `tiled` or `sorted-stream` | `false` | Yes |
 | `merlin:gpuDrivenGaussian:adaptiveBounds` | bool: adaptive tile bounds when true | `false` | Yes |
+| `merlin:gpuDrivenGaussian:highResolutionTiles` | Boolean that enables direct child lists on the measured Metal profile | `false` | Yes |
 | `merlin:gpuDrivenGaussian:mode` | `disabled`, `prefer`, `require` | `disabled` | No |
 | `merlin:gpuDrivenGaussian:raster` | `sorted-stream`, `tiled` | `sorted-stream` | No |
 | `merlin:gpuDrivenGaussian:tilePairCapacity` | Nonnegative `int` or `uint32_t` pair count. Zero selects the backend budget. | `0` | No |
 
-The Gaussian descriptors list the three boolean flags, which
+The Gaussian descriptors list the boolean flags, which
 usdview shows as Hydra Settings menu checkboxes. usdview's settings dialog,
 which it adds for any non-flag setting, re-sends every listed setting as it
 was when the dialog opened; listing the names as well would let an untouched,
@@ -138,9 +141,5 @@ hosts such as usdview re-send every setting when one changes. Settings the host
 passes when it creates the delegate go through the same path, and the
 development viewport's `SetGpuDrivenGaussianSettings` shares it too.
 
-The validator requires schema v4. Schema v2 added GPU-driven indexed
-submission, v3 added GPU-driven Gaussian execution, and v4 adds adaptive
-bounds. Backend contract 10 reports contribution rejection before sorting,
-tile saturation, and early termination. Adapters translating their own
-configuration into v4 preserve a rejected or fallback result for values they
-cannot execute.
+The validator requires schema v5. Adapters translating their own configuration
+preserve a rejected or fallback result for values they cannot execute.

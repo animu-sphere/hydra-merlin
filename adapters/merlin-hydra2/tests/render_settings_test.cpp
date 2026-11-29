@@ -116,6 +116,8 @@ int main() {
   const auto& tiled = HdMerlinRenderSettingsTokens->gpuDrivenGaussianTiled;
   const auto& adaptive =
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianAdaptiveBounds;
+  const auto& high_resolution =
+      HdMerlinRenderSettingsTokens->gpuDrivenGaussianHighResolutionTiles;
   const auto& pair_capacity =
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianTilePairCapacity;
 
@@ -143,12 +145,12 @@ int main() {
           "exposure descriptor must use the host-supported float UI type"))
     return 1;
   (void)NoDiagnostics(pending);
-  if (!Check(descriptors.size() == 6 && described_flag(enabled) &&
-                 described_flag(tiled) && described_flag(adaptive),
+  if (!Check(descriptors.size() == 7 && described_flag(enabled) &&
+                 described_flag(tiled) && described_flag(adaptive) && described_flag(high_resolution),
           "Gaussian render setting descriptors are incorrect") ||
       !Check(Policy(pending, "disabled", "sorted-stream") &&
                  !Flag(pending, enabled) && !Flag(pending, tiled) &&
-                 !Flag(pending, adaptive),
+                 !Flag(pending, adaptive) && !Flag(pending, high_resolution),
           "default Gaussian render settings are incorrect")) {
     return 1;
   }
@@ -160,6 +162,14 @@ int main() {
           "invalid adaptive tile bounds changed the effective value"))
     return 1;
   pending.SetRenderSetting(adaptive, VtValue(false));
+  pending.SetRenderSetting(high_resolution, VtValue(true));
+  pending.SetRenderSetting(high_resolution, VtValue(1));
+  if (!Check(Flag(pending, high_resolution) &&
+                 Rejected(pending, "renderer-settings.invalid-gaussian-high-resolution-tiles",
+                     high_resolution, "keep disabled/sorted-stream/high-resolution-tiles"),
+          "invalid high-resolution setting changed the effective value"))
+    return 1;
+  pending.SetRenderSetting(high_resolution, VtValue(false));
   if (!Check(pending.GetRenderSetting(pair_capacity) == VtValue(std::uint32_t{0}),
           "Gaussian pair capacity must default to the backend budget"))
     return 1;

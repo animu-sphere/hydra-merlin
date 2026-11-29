@@ -8,7 +8,8 @@
 // checks the grouping against the records it names.
 //
 // Pairs use the sort element layout: key_low is the row-major tile index,
-// key_high is zero, and value is the record's sorted position, which indexes
+// key_high holds a child overlap mask for 32x32 bins (zero for flat tiles),
+// and value is the record's sorted position, which indexes
 // the gathered raster-order records. Pairs past the fixed capacity are
 // dropped, never written, and every later stage reads only the stored prefix.
 //
@@ -57,6 +58,12 @@ float2 TileCenter(GaussianPreparedRecord record)
     // Prepared centers use projection/NDC Y; Metal texture rows start at the top.
     return float2(record.center_pixels.x,
         float(gaussian_tile_constants.viewport_height) - record.center_pixels.y);
+}
+
+[ForceInline]
+uint TileBinShift()
+{
+    return gaussian_tile_constants.tile_bin_shift;
 }
 
 #include "../../../core/merlin-render-backend/shaders/gaussian-tile-common.slang"

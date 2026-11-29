@@ -37,4 +37,10 @@ float2 TileCenter(GaussianPreparedRecord record)
     return record.center_pixels;
 }
 
+[ForceInline]
+uint TileBinShift()
+{
+    return 0u;
+}
+
 #include "../../../core/merlin-render-backend/shaders/gaussian-tile-common.slang"

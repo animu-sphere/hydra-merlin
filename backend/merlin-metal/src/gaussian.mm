@@ -20,6 +20,9 @@ void Backend::Impl::PrepareGaussianExecution(const render::RenderRequest& reques
     gaussian_residency_->Encode(attributes, command);
     const auto uploaded = Clock::now();
     const bool wants_tiles = request.gpu_driven_gaussian.raster == render::GaussianRasterPath::Tiled;
+    const auto scheduling = request.gpu_driven_gaussian.high_resolution_tiles
+                                ? GaussianExecution::TileScheduling::Measured
+                                : GaussianExecution::TileScheduling::Flat;
     std::shared_ptr<const GaussianExecution::Frame> execution;
     try {
       execution = gaussian_execution_->Encode(attributes,
@@ -27,7 +30,7 @@ void Backend::Impl::PrepareGaussianExecution(const render::RenderRequest& reques
           request.width, request.height, command, false, capabilities_.validation_enabled,
           frame.gaussian_timestamps, wants_tiles,
           request.gpu_driven_gaussian.tile_pair_capacity,
-          request.gpu_driven_gaussian.adaptive_tile_bounds);
+          request.gpu_driven_gaussian.adaptive_tile_bounds, scheduling);
     } catch (const render::RendererError& error) {
       if (!wants_tiles || mode != render::GpuDrivenGaussianMode::Prefer ||
           (error.code() != render::RendererErrorCode::Unsupported &&
@@ -151,10 +154,18 @@ void Backend::Impl::ResolveGaussianTelemetry(const FrameContext& frame, render::
     telemetry.gaussian_invalid_culled_count += counters[i].invalid_culled_count;
   }
   const bool selected = tile && tile[10] != 0;
+  using enum render::GaussianTileOverflowReason;
+  const auto reason = tile
+                          ? static_cast<render::GaussianTileOverflowReason>(
+                                tile[gaussian_compute::kTileOverflowReasonWord])
+                          : None;
+  const bool direct = execution.tile_raster.child_ranges_offset != 0;
+  const auto child_pairs = tile ? tile[gaussian_compute::kTileChildPairCountWord] : 0;
   const auto saturated_tiles = tile ? tile[gaussian_compute::kTileSaturatedCountWord] : 0;
   const auto early_terminated_tiles = tile ? tile[gaussian_compute::kTileEarlyTerminatedCountWord] : 0;
   const auto tile_count = std::uint64_t{execution.tile_raster.tile_count_x} *
-      execution.tile_raster.tile_count_y;
+      execution.tile_raster.tile_count_y * (direct ? 4 : 1);
+  const auto capacity = execution.tile_raster.pair_capacity;
   const auto classified = telemetry.gaussian_visible_count + telemetry.gaussian_opacity_culled_count +
       telemetry.gaussian_frustum_culled_count + telemetry.gaussian_invalid_culled_count +
       telemetry.gaussian_hidden_count;
@@ -163,9 +174,12 @@ void Backend::Impl::ResolveGaussianTelemetry(const FrameContext& frame, render::
       (tile && (tile[0] != telemetry.gaussian_visible_count || tile[10] > 1 ||
                    saturated_tiles > tile_count || early_terminated_tiles > saturated_tiles ||
                    (!selected && saturated_tiles != 0) ||
-                   (selected && (tile[1] > execution.tile_raster.pair_capacity || tile[2])) ||
-                   (capabilities_.validation_enabled && (saturated_tiles > tile[7] ||
-                                                            tile[3] != std::min(tile[1], execution.tile_raster.pair_capacity) ||
+                   (selected != (reason == None)) ||
+                   (selected && (tile[1] > capacity || tile[2] || child_pairs > capacity)) ||
+                   (direct ? (reason == FlatPairs || reason > PaddedSpans)
+                           : (child_pairs || (reason != None && reason != FlatPairs))) ||
+                   (capabilities_.validation_enabled && (saturated_tiles > tile[7] * (direct ? 4ULL : 1ULL) ||
+                                                            tile[3] != std::min(tile[1], capacity) ||
                                                             tile[4] || tile[5] || tile[6])))) ||
       (capabilities_.validation_enabled &&
           (words[4] != telemetry.gaussian_visible_count || words[5] || words[6]))) {
@@ -177,7 +191,11 @@ void Backend::Impl::ResolveGaussianTelemetry(const FrameContext& frame, render::
   telemetry.gaussian_gpu_sorted_count = telemetry.gaussian_visible_count;
   telemetry.gaussian_gpu_raster_instance_count = words[1];
   if (tile) {
-    telemetry.gaussian_gpu_tile_pair_capacity = execution.tile_raster.pair_capacity;
+    telemetry.gaussian_gpu_tile_schedule = direct ? render::GaussianTileSchedule::DirectChildLists
+                                                 : render::GaussianTileSchedule::Flat;
+    telemetry.gaussian_gpu_tile_overflow_reason = reason;
+    telemetry.gaussian_gpu_tile_child_pair_count = child_pairs;
+    telemetry.gaussian_gpu_tile_pair_capacity = capacity;
     telemetry.gaussian_gpu_tile_requested_pair_count = tile[1];
     telemetry.gaussian_gpu_tile_rejected_pair_count =
         tile[gaussian_compute::kTileRejectedPairCountWord];
@@ -187,8 +205,7 @@ void Backend::Impl::ResolveGaussianTelemetry(const FrameContext& frame, render::
     telemetry.gaussian_gpu_tile_raster_frame_count = selected ? 1 : 0;
     telemetry.gaussian_gpu_tile_saturated_count = saturated_tiles;
     telemetry.gaussian_gpu_tile_early_terminated_count = early_terminated_tiles;
-    telemetry.gaussian_gpu_tile_raster_overflow_fallback_count =
-        !selected && (tile[1] > execution.tile_raster.pair_capacity || tile[2]) ? 1 : 0;
+    telemetry.gaussian_gpu_tile_raster_overflow_fallback_count = reason != None;
   }
 }
 

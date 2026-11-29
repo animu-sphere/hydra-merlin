@@ -151,17 +151,18 @@ ost renderer viewport --intent viewport-usd --profile usd -- `
 ```
 
 In usdview, the **Hydra Settings** menu has **GPU Gaussian execution**
-(`prefer` when checked), **Gaussian tile raster** and **Gaussian adaptive tile
-bounds** checkboxes. Hydra hosts can set `merlin:gpuDrivenGaussian:enabled`,
+(`prefer` when checked), **Gaussian tile raster**, **Gaussian adaptive tile
+bounds**, and **Gaussian high-resolution tiles** checkboxes. Hydra hosts can
+set `merlin:gpuDrivenGaussian:enabled`,
 `merlin:gpuDrivenGaussian:tiled`, `merlin:gpuDrivenGaussian:adaptiveBounds`,
-and
-`merlin:gpuDrivenGaussian:mode` and `merlin:gpuDrivenGaussian:raster` to the
-names above, for example to select `require`. A rejected value is reported as
-a `renderer-settings.*` warning and the previous policy stays applied. The
-developer UI's Gaussian counters show the selected path. The
-[renderer settings](../design/renderer-settings.md) and
-[Gaussian rendering](../design/gaussian-rendering.md) designs define the
-contract.
+and `merlin:gpuDrivenGaussian:highResolutionTiles`. The `mode` and `raster`
+settings in the same namespace accept the policy names above, including
+`require`. For the measured 8K Metal profile, set
+`merlin:gpuDrivenGaussian:tilePairCapacity` to `16000000` alongside the
+high-resolution opt-in and GPU tile raster. Rejected values emit
+`renderer-settings.*` warnings and preserve the previous policy.
+[Renderer settings](../design/renderer-settings.md) ·
+[Gaussian rendering](../design/gaussian-rendering.md#high-resolution-hierarchical-tiles)
 
 For local Metal Release measurements, `merlin-metal-gaussian-tests --benchmark`
 emits per-frame CSV for deterministic 64K/1M scenes, including static, camera

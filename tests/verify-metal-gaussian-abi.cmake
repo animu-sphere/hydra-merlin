@@ -147,16 +147,26 @@ foreach(_tile count emit ranges verify)
   require_json("${_compute_json}" 48 parameters 0 type elementVarLayout binding size)
   require_json("${_compute_json}" byteAddressBuffer parameters 4 type baseShape)
   check_fields("${_compute_json}" 0
-    "record_bound;pair_capacity;tile_count_x;tile_count_y;viewport_width;viewport_height;offsets_offset;ranges_offset;record_pair_limit;adaptive_bounds;padding1;padding2"
+    "record_bound;pair_capacity;tile_count_x;tile_count_y;viewport_width;viewport_height;offsets_offset;ranges_offset;record_pair_limit;adaptive_bounds;tile_bin_shift;padding2"
     "0;4;8;12;16;20;24;28;32;36;40;44")
 endforeach()
-foreach(_tile raster-select raster)
+foreach(_tile raster-select raster raster-hierarchical compact-children)
   file(READ "${MERLIN_METAL_SHADER_DIR}/gaussian.tile-${_tile}.metal.reflection.json" _tile_json)
   require_json("${_tile_json}" compute entryPoints 0 stage)
   require_json("${_tile_json}" 8 parameters 0 binding index)
   require_json("${_tile_json}" 32 parameters 0 type elementVarLayout binding size)
+  check_fields("${_tile_json}" 0
+    "tile_count_x;tile_count_y;viewport_width;viewport_height;ranges_offset;pair_capacity;child_ranges_offset;padding"
+    "0;4;8;12;16;20;24;28")
   require_json("${_tile_json}" 0 parameters 5 bindings 0 index)
   require_json("${_tile_json}" 1 parameters 6 bindings 0 index)
   require_json("${_tile_json}" 2 parameters 7 bindings 0 index)
   require_json("${_tile_json}" 7 parameters 8 binding index)
+  require_json("${_tile_json}" 9 parameters 9 bindings 0 index)
+endforeach()
+foreach(_tile raster-hierarchical compact-children)
+  file(READ "${MERLIN_METAL_SHADER_DIR}/gaussian.tile-${_tile}.metal" _tile_source)
+  if(NOT _tile_source MATCHES "gaussian_tile_child_pairs_[0-9]+ \\[\\[buffer\\(9\\)\\]\\]")
+    message(FATAL_ERROR "Generated child-list binding is missing from ${_tile}")
+  endif()
 endforeach()

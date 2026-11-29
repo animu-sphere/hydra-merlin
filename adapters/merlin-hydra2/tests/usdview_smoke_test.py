@@ -21,6 +21,8 @@ def _read_events():
         "hgi_metal_direct_share_rejection",
         "gaussian_gpu_mode",
         "gaussian_raster_path",
+        "gaussian_gpu_tile_schedule",
+        "gaussian_gpu_tile_overflow_reason",
     }
     events = []
     with open(marker, encoding="utf-8") as stream:

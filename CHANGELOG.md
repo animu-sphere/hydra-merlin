@@ -10,6 +10,11 @@ after its public API and release process are established.
 
 ### Added
 
+- Metal GPU tile raster offers opt-in direct child lists at 7680×4320 with
+  an effective 16,000,000-pair capacity. Hydra exposes
+  `merlin:gpuDrivenGaussian:highResolutionTiles`. The backend defaults to
+  flat scheduling and reports the selected schedule and overflow reason.
+  Overflow preserves the complete GPU sorted-stream draw.
 - Hydra scripts can set `merlin:gpuDrivenGaussian:tilePairCapacity` to share
   a fixed Gaussian tile budget across timing runs or exercise overflow.
 
@@ -53,11 +58,13 @@ after its public API and release process are established.
 
 ### Changed
 
-- Backend contract 18, shader ABI 27 and GPU Scene ABI 8 carry the Forward
+- Backend contract 19, shader ABI 28 and GPU Scene ABI 8 carry the Forward
   dielectric transmission parameters, specular factors, and emissive and
   opacity texture bindings. The Forward shader ABI adds Vulkan opaque scene
   and Metal opaque scene color and depth bindings, a clip-to-world matrix
-  for positional lighting, and spot cone constants.
+  for positional lighting, and spot cone constants. Renderer settings schema
+  5 carries the Metal tile scheduling opt-in. The backend and shader ABIs
+  carry the selected schedule, overflow reason, and Metal child-list data.
   Rebuild SDK consumers and shader artifacts.
 
 ### Fixed

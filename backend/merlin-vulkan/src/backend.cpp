@@ -415,6 +415,10 @@ public:
         native.counters.gaussian_float_color_frame_count;
     result.telemetry.gaussian_gpu_tile_raster_overflow_fallback_count =
         native.counters.gaussian_gpu_tile_raster_overflow_fallback_count;
+    if (native.counters.gaussian_gpu_tile_pair_capacity)
+      result.telemetry.gaussian_gpu_tile_schedule = render::GaussianTileSchedule::Flat;
+    if (native.counters.gaussian_gpu_tile_raster_overflow_fallback_count)
+      result.telemetry.gaussian_gpu_tile_overflow_reason = render::GaussianTileOverflowReason::FlatPairs;
     result.telemetry.gaussian_gpu_fallback_count =
         native.counters.gaussian_gpu_preparation_fallback_count +
         native.counters.gaussian_gpu_sort_fallback_count +

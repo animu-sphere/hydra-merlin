@@ -30,7 +30,8 @@ cost evidence.
 
 ### v0.18.0 — Hierarchical Gaussian tiles; production MaterialX and lighting
 
-The [Gaussian tile track](current.md#v0180--high-resolution-gaussian-tiles) is active.
+The [v0.18.0 release review](current.md#v0180--release-review) tracks the
+current release work.
 
 **Goal:** Broaden Standard Surface, UV/opacity/emission texture coverage,
 multi-light, environment and authored lighting, shadows, asynchronous
