@@ -1,6 +1,6 @@
 # Support matrix
 
-**Last reviewed:** 2026-10-18
+**Last reviewed:** 2026-11-29
 
 This is the canonical answer to "what works now?". It separates a required
 contract from a configuration actually exercised by project CI or local
@@ -19,7 +19,7 @@ validated) are defined in the
 | Windows x64, Visual Studio 2022 | Debug/Release | Debug/Release with Vulkan 1.4 | Debug/Release with GLFW; Release with Hydra USD loading | Release with OpenUSD 26.05 and 26.08 | Core and GPU-free Hydra hosted CI plus local Vulkan/MaterialX, native viewport, Hydra host-presentation, and Gaussian corpus validation; capability workflow retains the hardware evidence |
 | Linux x64, hosted runner with Ninja | Debug/Release | Not continuously exercised | Not continuously exercised | Not continuously exercised | Core hosted CI |
 | Linux x64, Ubuntu 26.04 / WSL2 with GCC 15.2 and Ninja | Debug/Release | Debug/Release with Mesa 26.0.3 lavapipe, Vulkan 1.4.335 and SDK 1.4.350.1 | X11 under Xvfb, including reference images and resize | Not exercised | Local Debug/Release 42/42 CTest, no skips; production SPIR-V validation and installed consumers/runtime; the hosted Linux Vulkan workflow runs the same checks |
-| macOS 14, Apple Silicon, AppleClang 16 | Debug/Release | Native Metal offscreen Debug/Release; Vulkan not claimed | Native Metal `CAMetalLayer` viewport; Vulkan not claimed | Release with OpenUSD 26.08 and Metal | Hosted compile/package coverage plus local Apple GPU runtime AOV/residency, native presentation, and Kitchen Set Hydra validation |
+| Apple Silicon macOS, deployment target 14.0 | Debug/Release | Native Metal offscreen Debug/Release | Native Metal `CAMetalLayer` viewport | Release with OpenUSD 26.08 and Metal | Hosted macOS 15 compile/package coverage and local Apple M3 runtime validation, including native presentation and Hydra fixtures |
 
 A repository-scoped Windows x64 GPU runner is enrolled with the `vulkan-1.4`
 label. The manual capability workflow exercises Vulkan Debug/Release and Hydra
@@ -122,7 +122,7 @@ between separately produced OpenUSD SDKs remain the operator's responsibility.
 | Versioned dependency and package metadata | Supported | Available as installed JSON |
 | Tag-driven SDK release automation | Supported | Available for stable SemVer tags: Windows/Linux Core and macOS Apple Silicon Core + Metal, with metadata sidecars and SHA-256 checksums |
 | Hydra 2 indexed/face-varying mesh primvars and robust triangulation | Supported | Available with persistent per-path source caches, semantic revisions, and changed-range upload; OpenUSD 26.05 may emit a coarse `primvars` locator, which is value-compared before rebuild/upload |
-| Hydra material and light translation | Supported (subset) | Authored bindings, distant lights, basic `UsdPreviewSurface`/`UsdUVTexture`, and direct MaterialX Standard Surface base color, tangent-space normal maps, metalness, specular roughness, emissive color and cutout opacity on UV0. Standard Surface accepts a constant emissive weight and constant transmission weight and tint. OpenUSD needs MaterialX file-format support for external `.mtlx` references. Subsurface and arbitrary MaterialX graphs remain outside the supported subset. See the [Open Chess Set gate](../guides/forward-validation.md#open-chess-set). |
+| Hydra material and light translation | Supported (subset) | Authored bindings, distant lights, point-mode USD `SphereLight` with optional spot shaping, basic `UsdPreviewSurface`/`UsdUVTexture`, and selected MaterialX Standard Surface constants and direct UV0 images. The subset includes specular dome reflections, emission, opacity masks, and screen-space dielectric transmission. OpenUSD needs MaterialX file-format support for external `.mtlx` references. See [Forward lighting and output](#forward-lighting-and-output) and the [Open Chess Set gate](../guides/forward-validation.md#open-chess-set). |
 | Slang shader source and Metal compile gate | Supported | Slang is the Forward source of truth; conventional and bindless SPIR-V plus conventional Metal/reflection artifacts are packaged under `shaders/v2`, with Metal non-uniform bindless access explicitly falling back to conventional Forward |
 | Shader module and target-artifact identity | Supported | Available: one host-neutral contract keys generated and handwritten Slang. Module identity covers source and include content, recovered from the compiler's own depfile; a separate artifact key adds compiler, target, profile, capability, layout, optimization, debug, and target-option policy. The build writes both into the shader manifest and a test recomputes every one of them through the contract |
 | MaterialXGenSlang material-function prototype | Experimental | Available: optional `Merlin::MaterialX` emits deterministic graph-only Slang functions and renderer-owned minimum Standard Surface results for constants, image/UV0/world-normal, add/multiply/mix, `base`, `base_color`, `metalness`, `specular_roughness`, and `normal`. Portable library/include fingerprints feed topology-only module keys separated from parameter/resource state. Registered parameter-only and texture/sampler artifacts execute in renderer-owned Vulkan Forward after ABI/reflection checks, reuse pipelines across value and texture-content edits, and report structured fallback/capability telemetry. The same sources retain installed SPIR-V, Metal-target, and reflection evidence. Arbitrary graphs, generated tangent-space normal mapping, production IBL and generated Hydra execution remain outside the prototype. |
@@ -170,8 +170,9 @@ they are not implied to work by the availability of the surrounding adapter.
   and softness, and selects one Radiance HDR dome in scene-path order.
   Area lighting, focus and IES shaping, shadows, and multiple-dome lighting
   remain unsupported. Spot lighting passes image checks on all four Windows
-  Vulkan Forward paths and in usdview Tier 0 and HgiVulkan. Metal evidence
-  currently covers shader generation and ABI reflection. See the
+  Vulkan Forward paths and in usdview Tier 0 and HgiVulkan. Apple M3 passes the
+  native spot fixture with Metal API and shader validation and the usdview
+  light fixture in Tier 0 and HgiMetal. See the
   [direct light contract](../design/forward-lighting.md#explicit-direct-lights).
 - Lit Forward exposes EV in `[-32, 32]` and None/Reinhard, with default 0 EV
   and Reinhard. Output evidence is from RTX A5000 Vulkan and Apple M3 Metal
@@ -221,8 +222,8 @@ they are not implied to work by the availability of the surrounding adapter.
   The CPU Hydra test covers binding and fallback. Native Vulkan conventional,
   bindless, GPU Scene and GPU-driven fixtures check color, depth and ID
   coverage. Windows usdview with OpenUSD 26.08 produced identical opacity
-  images with Tier 0 readback and HgiVulkan GPU copy. Metal evidence covers
-  shader compilation and reflection.
+  images with Tier 0 readback and HgiVulkan GPU copy. The native Metal fixture
+  verifies color, depth and ID coverage with Metal API and shader validation.
 - Standard Surface [dielectric transmission](../design/forward-lighting.md#dielectric-transmission)
   uses the selected dome on a scene miss. Windows Vulkan validates screen-space
   refraction of opaque Mesh radiance in conventional, bindless, GPU Scene and
@@ -233,9 +234,8 @@ they are not implied to work by the availability of the surrounding adapter.
   Set image pairs, including 475 pawn pixels that respond to board emission.
   See the [Metal evidence](../reports/delivery-history.md#metal-forward-scene-refraction--2026-11-29).
   Thin-walled transmission and volumetric transport remain outside this profile.
-- Custom Vulkan HDR environments have no Metal parity claim.
-- Cross-backend evidence compares center samples; full-image Vulkan/Metal
-  rasterization parity is not yet validated.
+- Cross-backend Forward lighting evidence compares center samples. Full-image
+  Vulkan/Metal parity remains unverified, including with custom HDR environments.
 - The Vulkan/Hydra and Metal/Hydra external gates cover two Kitchen_set
   interior views through bounded tumble, truck and zoom, with Camera Light
   ON/OFF and linear/sRGB output. The local scene has display colors and no

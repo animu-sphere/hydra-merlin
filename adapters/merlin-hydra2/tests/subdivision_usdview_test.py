@@ -171,7 +171,7 @@ def testUsdviewInputFunction(controller):
     assert events[-1]["covered_pixels"] > 1000
 
     settings.renderMode = RenderModes.FLAT_SHADED
-    flat, _ = capture("cage-normals-flat")
+    flat, flat_events = capture("cage-normals-flat")
     assert smooth != flat, "smooth cage used triangle normals"
     view.SetRendererSetting("merlin:debugView", "geometric-normal")
     geometric, _ = capture("cage-normals-geometric")
@@ -182,8 +182,12 @@ def testUsdviewInputFunction(controller):
     scheme = mesh.GetSubdivisionSchemeAttr()
     for token in (UsdGeom.Tokens.none, UsdGeom.Tokens.bilinear):
         scheme.Set(token)
-        polygon, _ = capture(f"cage-normals-{token}")
-        assert polygon == flat
+        polygon, events = capture(f"cage-normals-{token}")
+        for field in ("covered_pixels", "covered_x_sum", "covered_y_sum"):
+            assert events[-1][field] == flat_events[-1][field], (token, field)
+        # Interpolated vertex normals and the shader's geometric normal can
+        # round differently when encoded on Metal.
+        assert all(abs(a - b) <= 1 for a, b in zip(polygon, flat, strict=True)), token
     scheme.Clear()
 
     # Each shared point receives one cross product from each visible quad.

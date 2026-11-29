@@ -28,40 +28,35 @@ resolve, with Forward handling transparent or unsupported materials.
 images, explicit pass barriers and timestamps, and separate raster/resolve
 cost evidence.
 
-### v0.18.0 — Hierarchical Gaussian tiles; production MaterialX and lighting
+### Forward material and lighting follow-ups
 
-The [v0.18.0 release review](current.md#v0180--release-review) tracks the
-current release work.
-
-**Goal:** Broaden Standard Surface, UV/opacity/emission texture coverage,
-multi-light, environment and authored lighting, shadows, asynchronous
-compilation, residency, and Forward/Visibility material parity.
+**Goal:** Extend MaterialX graph and texture-coordinate coverage, add area
+lighting and shadows, and evaluate asynchronous material compilation, texture
+residency, and Forward/Visibility material parity.
 
 **Depends on:** The
-[MaterialX function boundary](../design/materialxgenslang-boundary.md) and the
-v0.16.x Forward output-transform, [surface geometry](../design/surface-geometry.md)
-and representative-quality baseline. Material evaluation does not own lighting,
-surface frames or passes.
+[MaterialX function boundary](../design/materialxgenslang-boundary.md),
+[Forward lighting](../design/forward-lighting.md), and
+[surface geometry](../design/surface-geometry.md).
 
-**Exit:** Representative material/lighting fixtures and backend comparisons
-meet declared tolerances. Unsupported inputs have
-structured fallback; static and parameter-only edits avoid steady-state
-compile/pipeline creation.
+**Exit:** Representative material and lighting fixtures and backend
+comparisons meet declared tolerances. Unsupported inputs use structured
+fallbacks. Static frames and parameter-only edits reuse compiled pipelines.
 
-### v0.19.0 — Temporal Gaussian reuse; static meshlet rendering
+### v0.19.0 — Static meshlet rendering
 
-**Goal:** Reuse only compatibility-classified Gaussian preprocessing and build
-material-homogeneous meshlets from standard Hydra mesh data, with indexed-indirect
-submission and conventional fallbacks.
+The [current roadmap](current.md#v0190--temporal-gaussian-reuse) tracks temporal
+Gaussian reuse.
 
-**Depends on:** Stable Gaussian tile/quality evidence and GPU-driven indexed
-Mesh execution. See the [Gaussian](../design/gaussian-rendering.md) and
-[GPU-driven](../design/gpu-driven-rendering.md) designs.
+**Goal:** Build material-homogeneous meshlets from standard Hydra mesh data,
+with indexed-indirect submission and conventional fallbacks.
 
-**Exit:** `PreprocessOnly` is exact under scene/camera/target invalidation;
-meshlet build/cache behavior and material partitions are deterministic,
-Forward/Visibility images agree within tolerance, and large static scenes
-improve without regressing small or dynamic fallbacks.
+**Depends on:** GPU-driven indexed Mesh execution. See the
+[GPU-driven design](../design/gpu-driven-rendering.md).
+
+**Exit:** Meshlet build/cache behavior and material partitions are
+deterministic, Forward/Visibility images agree within tolerance, and large
+static scenes improve without regressing small or dynamic fallbacks.
 
 ### v0.19.0 and later — optional GPU subdivision
 
