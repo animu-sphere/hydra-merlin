@@ -11,6 +11,130 @@ Legend: ✅ done
 
 ---
 
+## Metal compact Gaussian child lists — 2026-11-29
+
+Two Release prototypes based on `a73e800` ran on Apple M3 with macOS 15.7.9,
+Xcode 16.4, and Slang 2026.8. Both group 16×16 raster tiles into 32×32
+bins, radix-sort the coarse pairs in stable record order, and write
+32-bit indices into the inactive radix buffer. The queued variant emits
+compact lists for bins with at least 32 coarse pairs and filters shorter
+lists during raster. The direct variant compacts each occupied bin in one
+pass into fixed-stride child spans and dispatches raster in screen order.
+The direct variant checks that the padded spans fit in the inactive buffer.
+Both variants check the logical pair budget before selecting tile raster
+and retain the complete sorted draw if either stage overflows.
+
+For each variant, two runs repeat the
+[previous two-level evaluation](#metal-two-level-gaussian-tile-evaluation--2026-11-29)
+on the same deterministic 1M-particle grid and static and sine-translation
+cameras. Each phase warms eight frames and measures forty with the policy
+order rotated. All four policies use 8,001,536 pairs through 4K and
+16,000,000 at 8K. GPU timestamps exclude image readback, which runs after
+each phase at the static and final moving poses. Timing runs disable
+validation and use unpinned clocks and power. The reported p99 is the
+maximum of forty samples.
+
+### Queued child lists
+
+GPU p95 / p99 in milliseconds, with ranges across the two runs.
+
+| Resolution | Camera | Flat Exact | Flat Adaptive | Queued Exact | Queued Adaptive |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1920×1080 | Static | 41.7–42.1 / 42.3–42.5 | 40.3–40.5 / 40.8–43.4 | 44.5–45.1 / 44.7–45.6 | 43.2–43.6 / 44.1–46.7 |
+| 1920×1080 | Motion | 41.6–41.7 / 41.8–43.2 | 40.3–40.7 / 40.4–41.3 | 44.5–44.6 / 44.7–45.3 | 43.1–43.3 / 43.4–44.3 |
+| 2560×1440 | Static | 48.1–48.3 / 48.4–48.7 | 45.8 / 45.9–46.5 | 48.0 / 48.7–49.6 | 46.0–46.2 / 46.3–46.7 |
+| 2560×1440 | Motion | 48.0–48.2 / 48.0–48.6 | 45.6–45.7 / 46.0–46.2 | 47.9–48.2 / 48.0–49.1 | 46.0–46.2 / 46.3–46.4 |
+| 3840×2160 | Static | 65.6–66.3 / 66.5–68.4 | 60.7–61.3 / 60.9–63.2 | 63.9–64.9 / 64.7–67.0 | 60.5–61.1 / 61.6–63.8 |
+| 3840×2160 | Motion | 65.7–66.5 / 66.8–67.4 | 61.3–61.8 / 61.7–62.9 | 64.1–64.6 / 64.6–66.2 | 60.8–61.9 / 61.5–62.8 |
+| 7680×4320 | Static | 194.4–198.4 / 194.6–203.3 | 163.0–168.4 / 165.3–170.4 | 165.0–170.2 / 165.5–171.1 | 141.9–146.5 / 142.1–147.5 |
+| 7680×4320 | Motion | 193.8–194.2 / 194.7–195.8 | 162.8–163.0 / 163.1–166.0 | 164.6–165.0 / 165.3 | 141.7–142.0 / 141.9–144.0 |
+
+Queued Adaptive improved 8K GPU p95 and p99 by 13–14% against Flat
+Adaptive across both phases and runs. In the first static 8K run, binning
+p95 went from 53.6 ms to 25.0 ms, and raster p95 went from 88.1 ms to
+93.2 ms. The previous bitmap variant measured 142.3 ms raster p95 on the
+same profile. The queued variant regressed at 1080p and did not show
+consistent gains over Flat Adaptive at 1440p or 4K.
+
+### Direct child lists
+
+GPU p95 / p99 in milliseconds across the first two runs. Absolute times
+shifted in the second run across all four policies, so the percentage
+comparisons use the flat path from the same run and camera phase.
+
+| Resolution | Camera | Flat Exact | Flat Adaptive | Direct Exact | Direct Adaptive |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1920×1080 | Static | 41.2–90.2 / 41.5–95.8 | 39.9–79.2 / 40.0–93.1 | 39.4–77.2 / 39.5–90.1 | 38.5–80.6 / 39.0–90.4 |
+| 1920×1080 | Motion | 41.2–88.1 / 41.4–93.3 | 40.7–81.7 / 42.0–83.5 | 39.4–80.2 / 39.6–80.6 | 38.5–78.1 / 38.7–79.0 |
+| 2560×1440 | Static | 48.8–88.1 / 50.0–101.5 | 45.9–87.1 / 47.4–95.7 | 46.0–84.9 / 46.9–89.8 | 43.6–79.0 / 44.8–85.5 |
+| 2560×1440 | Motion | 47.7–69.7 / 48.0–71.4 | 45.4–66.7 / 45.6–66.9 | 45.3–65.5 / 46.7–66.6 | 43.1–62.8 / 44.5–63.3 |
+| 3840×2160 | Static | 65.0–87.3 / 65.1–88.8 | 60.4–81.2 / 61.0–81.3 | 60.3–79.9 / 60.8–80.0 | 56.4–75.4 / 56.5–77.0 |
+| 3840×2160 | Motion | 65.1–81.5 / 65.5–86.4 | 60.4–75.6 / 60.5–83.9 | 59.5–74.6 / 60.5–76.3 | 56.4–70.1 / 57.8–73.9 |
+| 7680×4320 | Static | 196.2–269.5 / 197.7–322.1 | 166.0–236.7 / 169.8–270.9 | 157.2–219.1 / 159.5–247.3 | 137.8–177.5 / 139.3–194.0 |
+| 7680×4320 | Motion | 200.8–253.2 / 202.3–260.8 | 168.2–208.2 / 169.3–214.3 | 160.1–199.2 / 160.8–209.6 | 140.0–174.2 / 142.3–181.5 |
+
+On the 1M grid, Direct Adaptive reduced p95 by 6.6–7.3% and p99 by
+4.4–11.9% at 4K. At 8K, it reduced p95 by 16.3–25.0% and p99 by
+15.3–28.4%. In the first static 8K run, binning p95 went from 52.6 ms
+to 24.8 ms, and raster p95 was 86.8 ms for Flat Adaptive and 86.6 ms for
+Direct Adaptive. At 1440p, Direct Adaptive improved both percentiles in
+each run. At 1080p, the second run's static p95 regressed by 1.8%.
+A third run measured 40.61 / 40.90 ms for static Flat Adaptive and
+38.95 / 39.78 ms for Direct Adaptive. In motion it measured
+40.06 / 41.25 ms and 38.55 / 38.75 ms, respectively.
+
+The direct prototype also ran a 65,536-particle anisotropic strip with
+mixed opacities and one quarter of the covariance used by the existing
+`--adaptive-tile-scale` fixture. It used the same pair budgets and camera
+sequence as the 1M grid. GPU p95 / p99 in milliseconds across two 40-sample
+runs per resolution follow.
+
+| Resolution | Camera | Flat Exact | Flat Adaptive | Direct Exact | Direct Adaptive |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 3840×2160 | Static | 23.39–23.62 / 23.81–25.06 | 14.62–15.39 / 15.43–16.95 | 21.04–21.36 / 22.17–22.74 | 14.41–14.92 / 15.83–15.93 |
+| 3840×2160 | Motion | 22.59–22.64 / 22.71–22.79 | 14.36–14.42 / 14.36–15.04 | 20.78–20.86 / 20.79–20.95 | 14.07–14.08 / 14.16–14.21 |
+| 7680×4320 | Static | 76.92–78.25 / 78.16–79.28 | 44.31–44.50 / 44.71–48.47 | 60.57–60.99 / 61.79–62.61 | 36.67–37.24 / 37.24–38.22 |
+| 7680×4320 | Motion | 77.58–78.58 / 79.06–80.85 | 44.33–44.49 / 45.35–46.16 | 60.97–62.38 / 62.19–63.31 | 37.40–37.84 / 39.66–41.84 |
+
+On the strip, Direct Adaptive reduced 8K p95 by 14.6–17.6% and p99 by
+9.4–23.2% against Flat Adaptive. At 4K it reduced p95 by 1.4–3.0%.
+The second static 4K p99 increased from 15.43 ms to 15.83 ms.
+
+Two 200-sample 4K runs on the strip also gave mixed static p99 results.
+GPU p95 / p99 in milliseconds follow.
+
+| Camera | Run | Flat Adaptive | Direct Adaptive |
+| --- | ---: | ---: | ---: |
+| Static | 1 | 14.53 / 14.80 | 14.24 / 15.01 |
+| Motion | 1 | 15.83 / 17.07 | 15.46 / 16.72 |
+| Static | 2 | 21.32 / 22.72 | 21.22 / 22.05 |
+| Motion | 2 | 21.94 / 23.57 | 21.29 / 22.87 |
+
+Direct Adaptive met the 8K p95 and p99 criteria on both offscreen
+workloads. The static strip results leave the 4K p99 criterion open.
+
+### Correctness and reproduction
+
+In timed profiles the separate readbacks matched color, depth, `primId`,
+and `instanceId` byte for byte across the four policies. Each prototype
+passed Metal Gaussian ABI, image, compute, and residency CTest cases with
+Metal API and shader validation. Separate validated runs matched all four
+AOVs for the sparse anisotropic fixture's 17 camera poses and the odd
+597×541 viewport. The 256-pair cases forced both coarse-pair and child-list
+overflow with Exact and Adaptive bounds, and both paths matched the complete
+GPU sorted stream. The direct prototype also passed a padded-span overflow
+case where coarse and logical child counts each fit the 256-pair budget.
+
+The source patches, per-frame CSVs, summaries, and validation logs are local
+in `build/v018-metal-compact-children/`. Apply `prototype-queued.patch` or
+`prototype-direct.patch` to `a73e800` and build
+`merlin-metal-gaussian-tests`. Run `--compact-tile-scale WIDTH HEIGHT 40`
+for timing, and run `--hierarchical-overflow`, `--compact-child-overflow`,
+and `--compact-sparse` with Metal API and shader validation. The direct
+prototype adds `--compact-span-overflow` and
+`--compact-tile-scale-anisotropic WIDTH HEIGHT SAMPLES`. The direct
+prototype's shader artifact key test also passed.
+
 ## Metal Forward scene refraction — 2026-11-29
 
 Apple M3 ran a Release build of `9a40d8c` on macOS 15.7.9, with Xcode 16.4,
