@@ -542,6 +542,11 @@ float ForwardShadowVisibility(SurfaceGeometry surface, MaterialConstants materia
     int2 size = int2(width, height);
     float2 receiver_texel = uv * float2(size);
     int2 center = int2(receiver_texel);
+    // Fade the outer taps to zero as they leave the kernel. Blending from
+    // the center keeps uniformly lit or shadowed regions exactly 1 or 0.
+    float2 fraction = frac(receiver_texel);
+    float2 previous_weight = 0.5f * (1.0f - fraction) * (1.0f - fraction);
+    float2 next_weight = 0.5f * fraction * fraction;
     // Compare each tap to the receiver's tangent plane at that texel center.
     // A small bias covers depth rounding and the slope is bounded at grazing angles.
     float signed_cosine = (n_dot_l < 0.0f ? -1.0f : 1.0f) * max(abs(n_dot_l), 0.1f);
@@ -549,20 +554,24 @@ float ForwardShadowVisibility(SurfaceGeometry surface, MaterialConstants materia
     float depth_texel = material.shadow_parameters.z;
     float2 depth_gradient = projected_normal * (float2(size) * (0.5f * world_texel)) *
         (depth_texel / signed_cosine);
-    float visibility = 0.0f;
+    float3 rows;
     [unroll]
     for (int y = -1; y <= 1; ++y)
     {
+        float3 taps;
         [unroll]
         for (int x = -1; x <= 1; ++x)
         {
             int2 texel = clamp(center + int2(x, y), int2(0), size - 1);
             float receiver_depth = clip.z + dot(depth_gradient, float2(texel) + 0.5f - receiver_texel)
                 - 0.05f * depth_texel;
-            visibility += float(receiver_depth <= forward_shadow_depth.Load(int3(texel, 0)));
+            taps[x + 1] = float(receiver_depth <= forward_shadow_depth.Load(int3(texel, 0)));
         }
+        rows[y + 1] = taps.y + previous_weight.x * (taps.x - taps.y) +
+            next_weight.x * (taps.z - taps.y);
     }
-    return visibility / 9.0f;
+    return rows.y + previous_weight.y * (rows.x - rows.y) +
+        next_weight.y * (rows.z - rows.y);
 }
 #endif
 

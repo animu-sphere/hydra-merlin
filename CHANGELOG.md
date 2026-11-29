@@ -17,6 +17,8 @@ after its public API and release process are established.
 
 ### Changed
 
+- Directional shadow maps have twice the linear resolution and smoother
+  edges from subtexel filtering.
 - Forward shadow data changes the backend contract to 20 and the shader ABI to
   29. Rebuild SDK consumers and shader artifacts together.
 

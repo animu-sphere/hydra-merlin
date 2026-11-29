@@ -1,6 +1,6 @@
 # Support matrix
 
-**Last reviewed:** 2026-11-29
+**Last reviewed:** 2026-11-30
 
 This is the canonical answer to "what works now?". It separates a required
 contract from a configuration actually exercised by project CI or local
@@ -148,7 +148,7 @@ between separately produced OpenUSD SDKs remain the operator's responsibility.
 | High-resolution Metal Gaussian tiles | Experimental | Opt-in direct child lists at 7680×4320 with a 16,000,000-pair effective budget. Apple M3 HgiMetal captures matched flat viewport RGBA8 in both bounds modes. The selected schedule and GPU overflow reason are reported per frame. [Settings and fallback](../design/gaussian-rendering.md#high-resolution-hierarchical-tiles) |
 | CPU Catmull–Clark (OpenSubdiv) | Experimental | Uniform CPU refinement, enabled by default for Hydra and opt-in for standalone builds. See [Subdivision](#subdivision). |
 | GPU subdivision | Unsupported | Unavailable on Vulkan and Metal. |
-| Directional Forward shadows | Experimental | One enabled directional light with opaque Mesh casters on Vulkan and Metal. Windows Vulkan passes all four native Forward modes with exact camera depth and ID parity across the shadow edits. OpenUSD 26.08 usdview Tier 0 and HgiVulkan match all nine shadow captures, including caster motion and light rotation. Metal shader source and reflection checks pass. Apple GPU execution is pending. See [Directional shadows](../design/forward-lighting.md#directional-shadows). |
+| Directional Forward shadows | Experimental | One enabled directional light with opaque Mesh casters on Vulkan and Metal. Apple M3 passes the native shadow edge and exact camera depth and ID checks. OpenUSD 26.08 usdview Tier 0 and HgiMetal match all nine shadow captures. The initial shadow profile passed all four native Windows Vulkan Forward modes and matched the nine Tier 0 and HgiVulkan captures. See [Directional shadows](../design/forward-lighting.md#directional-shadows). |
 | Alpha blending and production culling | Unsupported | Basic Mesh and Gaussian ID picking is available. |
 | Vulkan/Hgi low-copy host presentation | Validated (GPU copy); Unsupported (direct sharing) | Selected color/depth/ID GPU copy is available with the validated HgiVulkan packages; CPU readback/upload remains the universal fallback. Non-color RenderBuffer Map downloads the current Hgi target only when a CPU consumer requests it. Same-device direct sharing is explicitly rejected as `public-texture-import-unavailable` on OpenUSD 26.05/26.08, and other external interop is unsupported. |
 | Houdini, Husk, Hydra 1, and Maya integration packages | Unsupported | Unavailable |

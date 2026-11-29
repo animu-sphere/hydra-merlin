@@ -66,9 +66,11 @@ normal-map probes through UsdPreviewSurface.
 
 The native light fixtures also check a directional shadow cast by an occluded
 mesh. They verify per-light attenuation, the opaque caster policy, and
-restoration after disabling the shadow. Camera depth, primId and instanceId
-must remain exactly equal across shadow enable, caster motion and light
-rotation.
+restoration after disabling the shadow. A receiver that extends beyond the
+camera checks that the shadow edge stays within a narrow band and that
+visibility increases smoothly across that band. Camera depth, primId and
+instanceId must remain exactly equal across shadow enable, caster motion and
+light rotation.
 
 ## Vulkan host gates
 

@@ -9,7 +9,7 @@ struct ForwardLightingSettings;
 struct ForwardDomeLight;
 inline constexpr std::size_t kForwardAdditionalLightCount = 7;
 inline constexpr std::size_t kForwardDirectLightCount = kForwardAdditionalLightCount + 1;
-inline constexpr std::uint32_t kForwardShadowMapSize = 1024;
+inline constexpr std::uint32_t kForwardShadowMapSize = 2048;
 
 struct alignas(16) DomeDrawConstants {
   Mat4 clip_to_environment;
