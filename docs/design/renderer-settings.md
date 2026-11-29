@@ -102,7 +102,7 @@ native viewport applies the same field through its settings controls.
 
 ## Hydra render settings
 
-The Hydra render delegate translates five host render settings into the v4
+The Hydra render delegate translates host render settings into the v4
 Gaussian execution policy.
 
 | Key | Values | Default | Listed |
@@ -112,6 +112,7 @@ Gaussian execution policy.
 | `merlin:gpuDrivenGaussian:adaptiveBounds` | bool: adaptive tile bounds when true | `false` | Yes |
 | `merlin:gpuDrivenGaussian:mode` | `disabled`, `prefer`, `require` | `disabled` | No |
 | `merlin:gpuDrivenGaussian:raster` | `sorted-stream`, `tiled` | `sorted-stream` | No |
+| `merlin:gpuDrivenGaussian:tilePairCapacity` | Nonnegative `int` or `uint32_t` pair count. Zero selects the backend budget. | `0` | No |
 
 The Gaussian descriptors list the three boolean flags, which
 usdview shows as Hydra Settings menu checkboxes. usdview's settings dialog,
@@ -119,10 +120,13 @@ which it adds for any non-flag setting, re-sends every listed setting as it
 was when the dialog opened; listing the names as well would let an untouched,
 stale value undo an edited one. The names stay settable, since `require` has
 no flag, and are read before the flags when a host passes both at creation.
+Scripts can set the pair capacity for reproducible tile timing or forced
+overflow. The backend aligns the capacity and checks device limits when it
+selects tiled execution. The effective aligned capacity is in frame telemetry.
 
 A policy name outside the vocabulary, a name that is not a string or token,
-or a flag that is not a bool is rejected with the same `renderer-settings.*`
-code the validator uses. Other
+or an invalid flag or pair capacity is rejected with a `renderer-settings.*`
+diagnostic. Other
 values are bound to the selected backend through `ValidateRendererSettings`
 with only the Gaussian fields set: immediately when the backend exists, and
 otherwise before the first frame, since the plugin creates its backend

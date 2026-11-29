@@ -10,6 +10,9 @@ after its public API and release process are established.
 
 ### Added
 
+- Hydra scripts can set `merlin:gpuDrivenGaussian:tilePairCapacity` to share
+  a fixed Gaussian tile budget across timing runs or exercise overflow.
+
 - Explicit Forward lighting supports unshadowed point lights alongside distant
   lights. Hydra reads USD `SphereLight` with `treatAsPoint` enabled and applies
   inverse-square falloff from the authored world position.

@@ -288,7 +288,10 @@ std::string GaussianSettingsName(
              merlin::render::GpuDrivenGaussianModeName(settings.mode)) +
          "/" +
          std::string(merlin::render::GaussianRasterPathName(settings.raster)) +
-         (settings.adaptive_tile_bounds ? "/adaptive-bounds" : "");
+         (settings.adaptive_tile_bounds ? "/adaptive-bounds" : "") +
+         (settings.tile_pair_capacity
+                 ? "/tile-pair-capacity=" + std::to_string(settings.tile_pair_capacity)
+                 : "");
 }
 
 // The source is the render setting key rather than a scene path.
@@ -312,8 +315,7 @@ std::optional<std::string> ReadRenderSettingString(const VtValue& value) {
 }
 
 // Applies one Gaussian render setting to settings. Returns the rejection
-// when the value is not a name in the renderer settings vocabulary, or not a
-// bool for a flag.
+// when the value has the wrong type or is outside the settings vocabulary.
 std::optional<merlin::render::RendererSettingsValidationError>
 ReadGaussianRenderSetting(const TfToken& key, const VtValue& value,
     merlin::render::GpuDrivenGaussianSettings& settings) {
@@ -352,6 +354,18 @@ ReadGaussianRenderSetting(const TfToken& key, const VtValue& value,
     settings.adaptive_tile_bounds = value.UncheckedGet<bool>();
     return std::nullopt;
   }
+  if (key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianTilePairCapacity) {
+    if (value.IsHolding<std::uint32_t>()) {
+      settings.tile_pair_capacity = value.UncheckedGet<std::uint32_t>();
+    } else if (value.IsHolding<int>() && value.UncheckedGet<int>() >= 0) {
+      settings.tile_pair_capacity = static_cast<std::uint32_t>(value.UncheckedGet<int>());
+    } else {
+      return merlin::render::RendererSettingsValidationError{
+          "renderer-settings.invalid-gaussian-tile-pair-capacity",
+          "Gaussian tile pair capacity must be a nonnegative integer."};
+    }
+    return std::nullopt;
+  }
   const auto name = ReadRenderSettingString(value);
   if (key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianMode) {
     for (const auto mode : {merlin::render::GpuDrivenGaussianMode::Disabled,
@@ -381,13 +395,14 @@ ReadGaussianRenderSetting(const TfToken& key, const VtValue& value,
 
 // The policy names come before the flags, so a host that passes both at
 // creation has the flags refine the names.
-const std::array<TfToken, 5>& GaussianRenderSettingKeys() {
-  static const std::array<TfToken, 5> keys{
+const std::array<TfToken, 6>& GaussianRenderSettingKeys() {
+  static const std::array<TfToken, 6> keys{
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianMode,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianRaster,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianEnabled,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianTiled,
-      HdMerlinRenderSettingsTokens->gpuDrivenGaussianAdaptiveBounds};
+      HdMerlinRenderSettingsTokens->gpuDrivenGaussianAdaptiveBounds,
+      HdMerlinRenderSettingsTokens->gpuDrivenGaussianTilePairCapacity};
   return keys;
 }
 
@@ -408,6 +423,9 @@ VtValue GaussianRenderSettingValue(const TfToken& key,
   }
   if (key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianAdaptiveBounds) {
     return VtValue(settings.adaptive_tile_bounds);
+  }
+  if (key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianTilePairCapacity) {
+    return VtValue(settings.tile_pair_capacity);
   }
   return VtValue(std::string(
       key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianMode
@@ -3229,8 +3247,8 @@ public:
                << " gaussian_gpu_fallback_count="
                << result.telemetry.gaussian_gpu_fallback_count
                << " buffers_written=" << buffers_written
-               << " width=" << result.depth.product.width
-               << " height=" << result.depth.product.height
+               << " width=" << request.width
+               << " height=" << request.height
                << " covered_pixels=" << covered_pixels
                << " covered_x_sum=" << covered_x_sum
                << " covered_y_sum=" << covered_y_sum

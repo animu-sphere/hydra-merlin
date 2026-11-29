@@ -116,6 +116,8 @@ int main() {
   const auto& tiled = HdMerlinRenderSettingsTokens->gpuDrivenGaussianTiled;
   const auto& adaptive =
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianAdaptiveBounds;
+  const auto& pair_capacity =
+      HdMerlinRenderSettingsTokens->gpuDrivenGaussianTilePairCapacity;
 
   // Without a backend, vocabulary errors reject immediately and a valid
   // request stays pending until the first frame validates it.
@@ -158,6 +160,23 @@ int main() {
           "invalid adaptive tile bounds changed the effective value"))
     return 1;
   pending.SetRenderSetting(adaptive, VtValue(false));
+  if (!Check(pending.GetRenderSetting(pair_capacity) == VtValue(std::uint32_t{0}),
+          "Gaussian pair capacity must default to the backend budget"))
+    return 1;
+  pending.SetRenderSetting(pair_capacity, VtValue(16000000));
+  const auto capacity_version = pending.GetRenderSettingsVersion();
+  pending.SetRenderSetting(pair_capacity, VtValue(std::uint32_t{16000000}));
+  for (const auto& invalid : {VtValue(-1), VtValue(true), VtValue(256.0)}) {
+    pending.SetRenderSetting(pair_capacity, invalid);
+    if (!Check(pending.GetRenderSetting(pair_capacity) == VtValue(std::uint32_t{16000000}) &&
+                   pending.GetRenderSettingsVersion() == capacity_version,
+            "invalid Gaussian pair capacity changed state") ||
+        !Check(Rejected(pending, "renderer-settings.invalid-gaussian-tile-pair-capacity",
+                   pair_capacity, "keep disabled/sorted-stream/tile-pair-capacity=16000000"),
+            "invalid Gaussian pair capacity lost diagnostic"))
+      return 1;
+  }
+  pending.SetRenderSetting(pair_capacity, VtValue(0));
   const auto& exposure = HdMerlinRenderSettingsTokens->exposureEv;
   const auto& tone = HdMerlinRenderSettingsTokens->toneMapping;
   if (!Check(pending.GetRenderSetting(exposure) == VtValue(0.0) &&
@@ -317,6 +336,7 @@ int main() {
   HdRenderSettingsMap initial_settings;
   initial_settings[mode] = VtValue(std::string("prefer"));
   initial_settings[raster] = VtValue(TfToken("tiled"));
+  initial_settings[pair_capacity] = VtValue(256);
   HdMerlinRenderDelegate initial(initial_settings);
   HdRenderSettingsMap flag_settings;
   flag_settings[mode] = VtValue(std::string("require"));
@@ -327,6 +347,7 @@ int main() {
   invalid_settings[mode] = VtValue(std::string("always"));
   HdMerlinRenderDelegate invalid_initial(invalid_settings);
   if (!Check(Policy(initial, "prefer", "tiled") &&
+                 initial.GetRenderSetting(pair_capacity) == VtValue(std::uint32_t{256}) &&
                  Policy(flag_initial, "require", "tiled"),
           "host-provided Gaussian render settings were ignored") ||
       !Check(Policy(invalid_initial, "disabled", "sorted-stream"),

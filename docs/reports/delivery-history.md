@@ -11,6 +11,40 @@ Legend: ✅ done
 
 ---
 
+## High-resolution HgiVulkan Gaussian baseline — 2026-11-29
+
+The Windows Release build used `29f0ade` with the Hydra tile pair capacity
+and render extent reporting changes, MSVC 19.51, Vulkan SDK 1.4.350.0, and
+OpenUSD 26.08 from the capability workflow's lookdev artifact
+`sha256:03c5a8edcf9f362bebf9d84afd53f4e8e84b24edfa333ad375b0871a1feae463`.
+The RTX A5000 ran driver 597.16. usdview used HgiVulkan GPU copy with
+validation disabled and unpinned clocks and power.
+
+Flat Exact and Flat Adaptive alternated on the same framed free camera
+and yaw/pitch sequence. Each phase measured 40 frames with a common pair
+capacity of 8,001,536 through 4K and 16,000,000 at 8K. GPU execution p95 and
+p99 are in milliseconds. With 40 samples, p99 is the maximum.
+
+| Scene | Extent | Static Exact | Static Adaptive | Motion Exact | Motion Adaptive |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1M grid | 1920×1080 | 5.87 / 6.05 | 6.03 / 6.18 | 6.69 / 7.78 | 6.79 / 6.85 |
+| 1M grid | 2560×1440 | 6.02 / 6.33 | 6.08 / 6.29 | 6.90 / 7.11 | 6.94 / 7.08 |
+| 1M grid | 3840×2160 | 6.54 / 6.56 | 6.62 / 7.28 | 8.23 / 8.25 | 8.06 / 8.20 |
+| 1M grid | 7680×4320 | 12.60 / 12.76 | 12.68 / 12.74 | 16.35 / 16.61 | 16.51 / 16.59 |
+| Leica 8,192 | 7680×4320 | 7.13 / 7.55 | 6.98 / 7.20 | 7.07 / 7.18 | 6.56 / 6.98 |
+
+Every measured frame used tiled raster. At each extent, the three
+out-of-band viewport RGBA8 captures matched byte for byte. A separate
+512×512 Leica run requested 1,048,575 pairs and reported 1,048,576 after
+alignment. With a 256-pair budget, all 12 measured frames used GPU sorted
+overflow fallback and the two viewport image pairs still matched. Strict
+timing rejected that overflow run and retained the phase counts.
+
+The local captures, regression logs, and reports are in
+`build/v018-gaussian-host/`. Use the
+[paired host sequence settings](../guides/benchmarking.md#paired-exact-and-adaptive-host-sequences)
+with `MERLIN_GAUSSIAN_BENCHMARK_IMAGE_FRAMES=3` to reproduce the timing runs.
+
 ## Metal compact Gaussian child lists — 2026-11-29
 
 Two Release prototypes based on `a73e800` ran on Apple M3 with macOS 15.7.9,
