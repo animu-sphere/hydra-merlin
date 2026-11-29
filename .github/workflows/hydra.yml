@@ -14,8 +14,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    uses: ./.github/workflows/change-scope.yml
+
   hydra:
     name: Hydra / Windows / OpenUSD ${{ matrix.openusd }} / Release
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: windows-2022
     timeout-minutes: 60
     env:

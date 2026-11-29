@@ -30,6 +30,11 @@ cmake --build --preset core --parallel
 ctest --preset core
 ```
 
+Pull requests and pushes to `main` always check the documentation.
+Changes confined to `docs/` and the repository's Markdown guides and policies
+skip the build and test matrices. Code or workflow changes run the full
+matrices. Hydra and Linux Vulkan also run on manual dispatch.
+
 ## Change guidelines
 
 - Keep Core public APIs independent of OpenUSD, Hydra, MaterialX, Slang compiler
