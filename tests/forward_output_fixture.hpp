@@ -36,7 +36,7 @@ void VerifyForwardDirectionalShadows(Render render, bool ndc_y_up) {
   InstanceDescriptor receiver;
   receiver.mesh = mesh;
   receiver.material = world.CreateMaterial(surface);
-  world.CreateInstance(receiver);
+  const auto receiver_handle = world.CreateInstance(receiver);
   InstanceDescriptor caster = receiver;
   caster.material = world.CreateMaterial(surface);
   // The caster is behind the receiver from the camera's viewpoint. Its
@@ -66,10 +66,10 @@ void VerifyForwardDirectionalShadows(Render render, bool ndc_y_up) {
     return std::array{result.color.pixels[pixel], result.color.pixels[pixel + 1],
         result.color.pixels[pixel + 2]};
   };
-  const auto check_camera_aovs = [&](const auto& result) {
-    if (result.depth.pixels != unshadowed.depth.pixels ||
-        result.prim_id.pixels != unshadowed.prim_id.pixels ||
-        result.instance_id.pixels != unshadowed.instance_id.pixels) {
+  const auto check_camera_aovs = [](const auto& result, const auto& reference) {
+    if (result.depth.pixels != reference.depth.pixels ||
+        result.prim_id.pixels != reference.prim_id.pixels ||
+        result.instance_id.pixels != reference.instance_id.pixels) {
       throw std::runtime_error("directional shadow changed camera depth or IDs");
     }
   };
@@ -79,7 +79,7 @@ void VerifyForwardDirectionalShadows(Render render, bool ndc_y_up) {
       covered[2] != lit[2] || rgb(shadowed, 41, 63 - covered_y) != lit) {
     throw std::runtime_error("directional shadow did not isolate its light on the receiver");
   }
-  check_camera_aovs(shadowed);
+  check_camera_aovs(shadowed, unshadowed);
   if (frame().color.pixels != shadowed.color.pixels) {
     throw std::runtime_error("directional shadow changed on a repeated frame");
   }
@@ -89,7 +89,7 @@ void VerifyForwardDirectionalShadows(Render render, bool ndc_y_up) {
   if (rgb(moved, 41, covered_y) != lit || rgb(moved, 22, covered_y) != covered) {
     throw std::runtime_error("directional shadow did not follow the caster transform");
   }
-  check_camera_aovs(moved);
+  check_camera_aovs(moved, unshadowed);
   surface.alpha_mode = AlphaMode::Masked;
   world.UpdateMaterial(caster.material, surface, ChangeAspect::MaterialFeatures);
   if (frame().color.pixels != unshadowed.color.pixels) {
@@ -115,13 +115,38 @@ void VerifyForwardDirectionalShadows(Render render, bool ndc_y_up) {
   if (rgb(angled, 15, covered_y) != covered) {
     throw std::runtime_error("directional shadow did not follow the light transform");
   }
-  check_camera_aovs(angled);
+  check_camera_aovs(angled, unshadowed);
   for (unsigned y = 12; y < 52; ++y) {
     for (unsigned x = 30; x < 52; ++x) {
       if (rgb(angled, x, y) != rgb(angled_unshadowed, x, y)) {
         throw std::runtime_error("angled shadow map darkened an unoccluded receiver");
       }
     }
+  }
+
+  // Stretch the receiver beyond the camera to expose shadow texel steps at
+  // the caster's right edge (world X = -0.1). The caster keeps its own scale.
+  receiver.transform.values[5] = 80.0F;
+  world.UpdateInstance(receiver_handle, receiver, ChangeAspect::Transform);
+  sun.transform = {};
+  sun.shadow_enabled = false;
+  world.UpdateLight(sun_handle, sun, ChangeAspect::Transform | ChangeAspect::LightParameters);
+  const auto wide_unshadowed = frame();
+  sun.shadow_enabled = true;
+  world.UpdateLight(sun_handle, sun, ChangeAspect::LightParameters);
+  const auto wide_shadowed = frame();
+  check_camera_aovs(wide_shadowed, wide_unshadowed);
+  if (rgb(wide_shadowed, 25, covered_y) != covered ||
+      rgb(wide_shadowed, 30, covered_y) != lit) {
+    throw std::runtime_error("directional shadow edge spread too far across the wide receiver");
+  }
+  auto previous = covered[0];
+  for (unsigned x = 26; x <= 29; ++x) {
+    const auto edge = rgb(wide_shadowed, x, covered_y);
+    if (edge[0] <= previous || edge[0] >= lit[0] || edge[1] != lit[1] || edge[2] != lit[2]) {
+      throw std::runtime_error("directional shadow edge did not blend between texels");
+    }
+    previous = edge[0];
   }
 }
 

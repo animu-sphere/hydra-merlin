@@ -1,6 +1,6 @@
 # Forward lighting
 
-**Last reviewed:** 2026-11-29
+**Last reviewed:** 2026-11-30
 
 Forward is the image reference for optional shading paths. This document
 defines the Forward lighting contract: direct-light selection, Hydra light
@@ -72,9 +72,11 @@ its lighting record and preserves resident geometry.
 Core fits a square orthographic volume to the light-space bounds of visible
 Mesh draws. Bounds follow extracted geometry and instance transforms. The fit
 uses the scene rather than the camera frustum, so an occluded or off-camera mesh
-can still cast into view. Each backend renders a two-sided 1024 × 1024 depth map
-from opaque Mesh triangles. The shared Forward shader performs nine depth
-comparisons with receiver-plane bias. It uses the resulting visibility for that
+can still cast into view. Each backend renders opaque Mesh triangles into a
+two-sided 2048 × 2048 depth map (16 MiB of depth texels). The shared Forward
+shader performs nine depth comparisons with receiver-plane bias and blends them
+with quadratic weights based on the receiver's position within the texel.
+Visibility varies continuously across texel boundaries and multiplies the
 light's direct Lambert and GGX terms. Environment and emissive lighting use the
 existing evaluation. The opaque refraction capture uses the same shaded result.
 

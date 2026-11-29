@@ -8,8 +8,6 @@ Deferred work and future milestones are in the [backlog](backlog.md).
 
 ## v0.18.1 — Forward shadow rendering
 
-- Run the directional shadow fixtures on Apple GPU in native Metal and usdview
-  Tier 0 and HgiMetal.
 - Verify camera depth and picking across shadow edits in usdview. The lighting
   fixture's receiver pick fails after replacing the stage meshes with shadows
   disabled, so resolve the baseline pick before testing shadow parity.
