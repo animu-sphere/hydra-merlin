@@ -21,7 +21,7 @@ int main(int argc, char** argv) try {
   options.descriptor_backend = mode == "conventional"
                                    ? merlin::vulkan::DescriptorBackendRequest::Conventional
                                    : merlin::vulkan::DescriptorBackendRequest::Bindless;
-  const merlin::render::GpuScenePackingCapacities capacities{1, 2, 2, 2};
+  const merlin::render::GpuScenePackingCapacities capacities{1, 3, 3, 3};
   if (scene)
     options.gpu_scene_capacities = capacities;
   std::optional<merlin::vulkan::Renderer> renderer;
@@ -519,6 +519,39 @@ int main(int argc, char** argv) try {
       }
     }
   }
+
+  // A narrow foreground strip covers the projected backdrop hit. The bent
+  // ray passes to the right of the strip at its depth and crosses under it
+  // farther back. The original camera pixel still sees the broad backdrop.
+  backdrop.transform.values[2] = 0.0F;
+  backdrop.transform.values[12] = 0.0F;
+  world.UpdateInstance(backdrop_instance, backdrop);
+  const auto clear_backdrop = render_scene_refraction();
+  auto occluder_material = backdrop_material;
+  occluder_material.parameters.emissive_radiance = {0.0F, 0.0F, 4.0F};
+  auto occluder = backdrop;
+  occluder.material = world.CreateMaterial(occluder_material);
+  occluder.transform.values[0] = 0.07F;
+  occluder.transform.values[12] = -0.1F;
+  occluder.transform.values[14] = -0.1F;
+  const auto occluder_instance = world.CreateInstance(occluder);
+  identities.push_back({37, 41});
+  bindings.emplace_back();
+  const auto occluded_backdrop = render_scene_refraction();
+  if (center(occluded_backdrop) != center(clear_backdrop) ||
+      !same_geometry(occluded_backdrop, clear_backdrop)) {
+    throw std::runtime_error("occluded refraction did not recover the backdrop behind the glass");
+  }
+
+  backdrop.transform.values[0] = 0.07F;
+  backdrop.transform.values[12] = -0.1F;
+  world.UpdateInstance(backdrop_instance, backdrop);
+  if (center(render_scene_refraction()) != no_transmission) {
+    throw std::runtime_error("occluded refraction sampled a backdrop missing at the camera pixel");
+  }
+  world.Remove(occluder_instance);
+  bindings.pop_back();
+  identities.pop_back();
   std::cout << mode << ": opaque scene refraction, HDR color, miss and AOVs passed\n";
   identities.pop_back();
 

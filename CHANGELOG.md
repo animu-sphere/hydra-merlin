@@ -20,6 +20,9 @@ after its public API and release process are established.
 
 - Metal refreshes Mesh, texture, and sampler resources when switching between
   scenes that reuse the same resource handles and revisions.
+- Forward transmission recovers background color from the original camera pixel
+  when a foreground silhouette hides the refracted background. This removes the
+  environment-colored pawn silhouette in Open Chess Set.
 
 ## [0.18.1] - 2026-11-30
 

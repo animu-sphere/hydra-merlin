@@ -844,6 +844,7 @@ bool SampleForwardOpaqueScene(ForwardVertexOutput input, DrawConstants draw,
     float2 delta = (end.xy * 0.5f + 0.5f) * float2(extent) - origin.xy;
     int2 last_pixel = int2(extent) - 1;
     int steps = int(clamp(ceil(max(abs(delta.x), abs(delta.y))), 1.0f, 32.0f));
+    float occluder_depth = 1.0f;
     for (int step = 1; step <= steps; ++step)
     {
         float t = float(step) / float(steps);
@@ -873,6 +874,22 @@ bool SampleForwardOpaqueScene(ForwardVertexOutput input, DrawConstants draw,
             }
             if (SampleForwardOpaqueHit(origin, float3(delta, depth_span), pixel, last_pixel, radiance))
                 return true;
+        }
+        if (origin.z + depth_span * t > scene_depth + kOpaqueDepthTolerance)
+            occluder_depth = min(occluder_depth, scene_depth);
+    }
+
+    // A foreground silhouette can hide the refracted ray's background from
+    // the camera's single depth layer. Use the unbent camera ray as a fallback
+    // when it still sees an opaque surface behind both the glass and occluder.
+    if (occluder_depth < 1.0f)
+    {
+        int2 pixel = ForwardOpaquePixel(origin.xy, last_pixel);
+        float depth = ForwardOpaqueDepthAt(pixel);
+        if (depth < 1.0f && depth > max(origin.z, occluder_depth) + kOpaqueDepthTolerance)
+        {
+            radiance = opaque_scene_color.Load(int3(pixel, 0)).rgb;
+            return true;
         }
     }
     return false;
@@ -938,8 +955,8 @@ float4 ShadeForward(
         }
         if (n_dot_v > 0.0f && material.transmission_factors.w > 0.0f && glossy.metallic < 1.0f)
         {
-            // Approximate the visible air-to-dielectric interface. A miss
-            // uses the prefiltered dome along the same refracted direction.
+            // Approximate the visible air-to-dielectric interface. With no
+            // usable scene sample, use the dome along the refracted direction.
             float3 refracted = refract(-glossy.view, normal, material.surface_factors.w);
             float3 incident = float3(0.0f);
             bool hit = false;

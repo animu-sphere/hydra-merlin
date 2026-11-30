@@ -314,12 +314,14 @@ renderable, sampleable `RGBA32F` and `D32F` images. The opaque pass applies
 each surface's lighting and alpha test and bypasses the output transform. The main
 pass searches along the projected refracted ray and accepts intersections
 behind the visible interface. It refines depth crossings and samples the
-opaque radiance at a verified hit. Missing and off-screen hits sample the
-prefiltered dome at the material's roughness, including when the panorama is
-hidden. The screen-space approximation has a bounded search and can miss
-thin or occluded geometry. It resolves one interface against the opaque Mesh
-snapshot. Metal converts NDC +Y to decreasing framebuffer row indices before
-walking the same ray as Vulkan.
+opaque radiance at a verified hit. When an opaque silhouette hides the
+refracted background in the depth capture, the original camera pixel can
+supply radiance from a surface behind the interface and the occluder. Misses
+with no usable opaque sample use the prefiltered dome at the material's
+roughness, including when the panorama is hidden. The screen-space search
+is bounded and resolves one interface against the opaque Mesh snapshot.
+Metal converts NDC +Y to decreasing framebuffer row indices before walking
+the same ray as Vulkan.
 
 Unsupported weight or tint inputs (including textures) and active
 `thin_walled`, depth, scatter, dispersion or extra roughness use zero
