@@ -41,6 +41,8 @@ if(EXISTS "${_headless}")
   foreach(_shader_file
       triangle.vert.spv triangle.frag.spv
       forward-shadow.vert.spv forward-shadow.vert.spv.reflection.json
+      forward-blended.frag.spv forward-blended.frag.spv.reflection.json
+      forward-blended-bindless.frag.spv forward-blended-bindless.frag.spv.reflection.json
       gaussian.vert.spv gaussian.frag.spv
       gaussian-id.vert.spv gaussian-id.frag.spv
       triangle.bindless.vert.spv triangle.bindless.frag.spv
@@ -172,6 +174,7 @@ if(MERLIN_EXPECTED_METAL)
   endforeach()
   foreach(_entry forward.vertex forward.shadow-vertex forward.conventional forward.argument-buffer
       forward.opaque-conventional forward.opaque-argument-buffer forward.opaque-gpu-scene
+      forward.blended-conventional forward.blended-argument-buffer
       forward.gpu-scene-vertex forward.gpu-scene-fragment forward.color-convert
       presentation.vertex presentation.fragment)
     foreach(_suffix metal metal.reflection.json)

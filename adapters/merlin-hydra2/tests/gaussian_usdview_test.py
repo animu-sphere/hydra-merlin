@@ -16,6 +16,7 @@ GAUSSIAN_RASTER_SETTING = "merlin:gpuDrivenGaussian:raster"
 GAUSSIAN_ENABLED_SETTING = "merlin:gpuDrivenGaussian:enabled"
 GAUSSIAN_TILED_SETTING = "merlin:gpuDrivenGaussian:tiled"
 GAUSSIAN_ADAPTIVE_SETTING = "merlin:gpuDrivenGaussian:adaptiveBounds"
+GAUSSIAN_HIGH_RESOLUTION_SETTING = "merlin:gpuDrivenGaussian:highResolutionTiles"
 CPU_PHASE = "cpu-sorted-stream"
 
 
@@ -26,11 +27,15 @@ def check_gaussian_settings(stage_view):
         for setting in stage_view.GetRendererSettingsList()
     }
     # The mode and raster names are aliases for the listed Gaussian flags.
-    assert set(settings) == {
+    gaussian_flags = (
         GAUSSIAN_ENABLED_SETTING, GAUSSIAN_TILED_SETTING, GAUSSIAN_ADAPTIVE_SETTING,
+        GAUSSIAN_HIGH_RESOLUTION_SETTING,
+    )
+    assert set(settings) == {
+        *gaussian_flags,
         "merlin:exposureEv", "merlin:toneMapping", "merlin:debugView",
     }, f"usdview lists unexpected Merlin settings: {sorted(settings)}"
-    for key in (GAUSSIAN_ENABLED_SETTING, GAUSSIAN_TILED_SETTING, GAUSSIAN_ADAPTIVE_SETTING):
+    for key in gaussian_flags:
         assert (
             settings[key].type == UsdImagingGL.RendererSettingType.FLAG
         ), f"{key} is not a menu flag"

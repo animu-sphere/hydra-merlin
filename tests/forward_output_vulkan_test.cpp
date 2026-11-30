@@ -65,7 +65,8 @@ int main(int argc, char** argv) try {
   std::vector identities{merlin::render::GpuInstanceIdentity{17, 23}};
   std::vector bindings{merlin::render::GpuMaterialBinding{}};
   std::uint64_t completion{};
-  const auto render = [&](merlin::render::OutputTransformSettings settings) {
+  const auto render = [&](merlin::render::OutputTransformSettings settings,
+                          std::size_t blended_draws = 0) {
     request.output_transform = settings;
     if (scene) {
       request.gpu_scene_update = std::make_shared<merlin::render::GpuScenePackedFrameUpdate>(
@@ -74,7 +75,7 @@ int main(int argc, char** argv) try {
     }
     const auto result = renderer->Resolve(renderer->Submit(request));
     completion = result.completion_value;
-    if (scene && result.counters.gpu_scene_draw_count != request.snapshot->draws.size()) {
+    if (scene && result.counters.gpu_scene_draw_count != request.snapshot->draws.size() - blended_draws) {
       throw std::runtime_error("output fixture fell back from GPU Scene");
     }
     if (mode == "gpu-driven" && result.counters.gpu_driven_indirect_draw_count != 1) {
@@ -442,10 +443,10 @@ int main(int argc, char** argv) try {
   const auto backdrop_instance = world.CreateInstance(backdrop);
   identities.push_back({29, 31});
   bindings.emplace_back();
-  const auto render_scene_refraction = [&] {
+  const auto render_scene_refraction = [&](std::size_t blended_draws = 0) {
     extractor.Apply(world, world.Commit());
     request.snapshot = extractor.snapshot();
-    return render({-1, merlin::render::ToneMapping::Reinhard});
+    return render({-1, merlin::render::ToneMapping::Reinhard}, blended_draws);
   };
   const auto refracted_scene = render_scene_refraction();
   const auto refracted_rgb = center(refracted_scene);
@@ -454,6 +455,31 @@ int main(int argc, char** argv) try {
       refracted_rgb[2] != 0) {
     throw std::runtime_error("scene transmission differs from the HDR tint and depth/ID oracle");
   }
+  material.alpha_mode = merlin::AlphaMode::Blended;
+  material.parameters.base_color.w = 0.5F;
+  world.UpdateMaterial(instance.material, material);
+  const auto blended_glass = render_scene_refraction(1);
+  if (std::abs(int(center(blended_glass)[0]) - 127) > 2 ||
+      std::abs(int(center(blended_glass)[1]) - 39) > 2 ||
+      blended_glass.depth.pixels[32 * 64 + 32] != 0.75F ||
+      blended_glass.instance_id.pixels[32 * 64 + 32] ==
+          refracted_scene.instance_id.pixels[32 * 64 + 32]) {
+    throw std::runtime_error("blended transmission did not use opaque capture and backdrop picking");
+  }
+  material.alpha_mode = merlin::AlphaMode::Opaque;
+  material.parameters.base_color.w = 0.75F;
+  world.UpdateMaterial(instance.material, material);
+  backdrop_material.alpha_mode = merlin::AlphaMode::Blended;
+  backdrop_material.parameters.base_color.w = 0.5F;
+  world.UpdateMaterial(backdrop.material, backdrop_material);
+  const auto blended_backdrop = render_scene_refraction(1);
+  if (center(blended_backdrop) != no_transmission ||
+      !same_geometry(blended_backdrop, refracted_scene)) {
+    throw std::runtime_error("a blended backdrop entered the refraction capture");
+  }
+  backdrop_material.alpha_mode = merlin::AlphaMode::Opaque;
+  backdrop_material.parameters.base_color.w = 1.0F;
+  world.UpdateMaterial(backdrop.material, backdrop_material);
   backdrop.transform.values[0] = 0.07F;
   backdrop.transform.values[12] = -0.1F;
   world.UpdateInstance(backdrop_instance, backdrop);

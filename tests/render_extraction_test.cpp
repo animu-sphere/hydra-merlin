@@ -744,10 +744,9 @@ int main() {
   assert(material_snapshot->materials.front().generated_resources.key ==
          blended.generated_resources.key);
   assert(material_snapshot->materials.front().alpha_mode ==
-         merlin::AlphaMode::Opaque);
+         merlin::AlphaMode::Blended);
   assert(material_snapshot->lights.front().light == light_handle.value());
-  assert(material_snapshot->material_fallbacks.front().code ==
-         merlin::extraction::MaterialFallbackCode::UnsupportedAlphaBlend);
+  assert(material_snapshot->material_fallbacks.empty());
 
   blended.parameters.roughness = 0.25F;
   material_world.UpdateMaterial(blended_handle, blended,

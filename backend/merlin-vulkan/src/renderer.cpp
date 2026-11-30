@@ -244,6 +244,12 @@ std::uint64_t Renderer::Impl::Submit(const RenderRequest& request) {
   material_records_.Sync(request.snapshot->materials);
   instance_records_.Sync(request.snapshot->instances);
   draw_records_.Sync(request.snapshot->draws);
+  frame.blended_draws = render::UsesForwardSurfaceMaterials(request.mesh_display.mode)
+      ? render::PrepareForwardBlendedDraws(*request.snapshot)
+      : std::vector<std::size_t>{};
+  if (!frame.blended_draws.empty()) {
+    EnsureBlendedRenderPass(frame.target);
+  }
   PrepareMeshDrawSummary(*request.snapshot);
   SelectGeneratedMaterials();
   PreflightGeneratedMaterialPipelines(*request.snapshot);

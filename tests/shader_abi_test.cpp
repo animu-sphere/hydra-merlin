@@ -625,10 +625,14 @@ int main(int argc, char** argv) {
         "Metal unsupported feature diagnostic is absent");
     RequireContains(manifest, "\"fallback\":\"forward-conventional\"",
         "Metal fallback declaration is absent");
+    RequireContains(manifest, "\"path\":\"forward-blended.frag.spv\"",
+        "conventional blended Forward artifact is absent");
+    RequireContains(manifest, "\"path\":\"forward-blended-bindless.frag.spv\"",
+        "bindless blended Forward artifact is absent");
     // merlin-shader-artifact-key recomputes these; here they only have to be
     // present, canonical, and one per artifact.
     Require(CountRegex(manifest, std::regex(
-                                     "\\\"artifact_key\\\":\\\"sha256:[0-9a-f]{64}\\\"")) == 34,
+                                     "\\\"artifact_key\\\":\\\"sha256:[0-9a-f]{64}\\\"")) == 36,
         "manifest does not contain one deterministic key per artifact");
     RequireBareFilenames(manifest, "path");
     RequireBareFilenames(manifest, "reflection");

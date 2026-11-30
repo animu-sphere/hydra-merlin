@@ -204,6 +204,22 @@ void VerifyStandardSurface(const char* texture_path) {
   const TfToken value("value");
   auto& color = source.network.nodes[color_path];
   color.nodeTypeId = TfToken("ND_constant_color3");
+  surface.parameters[opacity] = VtValue(GfVec3f(0.25F));
+  const auto inline_opacity = sync();
+  Check(inline_opacity.alpha_mode == merlin::AlphaMode::Blended &&
+        inline_opacity.parameters.base_color.w == 0.25F && !inline_opacity.opacity_texture,
+      "constant opacity did not select fractional blending");
+  color.parameters[value] = surface.parameters[opacity];
+  surface.parameters.erase(opacity);
+  surface.inputConnections[opacity] = {{color_path, out}};
+  Check(sync().revision == inline_opacity.revision,
+      "equivalent opacity constant node changed the material revision");
+  color.parameters[value] = VtValue(GfVec3f(0.25F, 0.5F, 1.0F));
+  Check(sync().alpha_mode == merlin::AlphaMode::Opaque,
+      "unsupported colored opacity did not use the opaque fallback");
+  check_subset_diagnostic({"opacity ("});
+  surface.inputConnections.erase(opacity);
+  color.parameters.erase(value);
   surface.parameters[emission_color] = VtValue(GfVec3f(1.0F, 0.5F, 0.25F));
   surface.inputConnections.erase(emission_color);
   const auto inline_color = sync();

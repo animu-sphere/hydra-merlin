@@ -249,8 +249,10 @@ void ValidateMaterialParameters(const MaterialDescriptor& descriptor) {
     throw std::invalid_argument("emissive texture feature requires a texture binding");
   }
   if (HasMaterialFeature(descriptor.features, MaterialFeature::OpacityTexture) &&
-      (!descriptor.opacity_texture || descriptor.alpha_mode != AlphaMode::Masked)) {
-    throw std::invalid_argument("opacity texture feature requires a masked material and texture binding");
+      (!descriptor.opacity_texture ||
+          (descriptor.alpha_mode != AlphaMode::Masked && descriptor.alpha_mode != AlphaMode::Blended))) {
+    throw std::invalid_argument(
+        "opacity texture feature requires a masked or blended material and texture binding");
   }
   for (const auto& binding : {descriptor.base_color_texture,
            descriptor.normal_texture, descriptor.metallic_texture,

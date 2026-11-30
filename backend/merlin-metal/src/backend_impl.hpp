@@ -335,7 +335,7 @@ private:
       const FrameContext& frame, const render::RenderRequest& request,
       FrameBuild& build, const render::ForwardLighting& lighting,
       const render::ForwardFramePolicy& frame_policy, bool float_color,
-      bool opaque_capture);
+      render::ForwardMeshPass pass, std::span<const std::size_t> blended_draws = {});
 
   void EncodePresentation(id<MTLCommandBuffer> command, FrameContext& frame,
       id<CAMetalDrawable> drawable, FrameBuild& build);
@@ -397,6 +397,8 @@ private:
   id<MTLDepthStencilState> depth_state_;
   id<MTLRenderPipelineState> gaussian_pipeline_;
   id<MTLRenderPipelineState> float_pipeline_;
+  id<MTLRenderPipelineState> blended_pipeline_;
+  id<MTLRenderPipelineState> float_blended_pipeline_;
   id<MTLRenderPipelineState> float_gpu_scene_pipeline_;
   id<MTLComputePipelineState> color_convert_pipeline_;
   id<MTLDepthStencilState> gaussian_depth_state_;

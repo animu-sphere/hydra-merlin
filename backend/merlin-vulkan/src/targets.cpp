@@ -363,6 +363,72 @@ void Renderer::Impl::CreateRenderPass() {
       "create color/depth render pass");
 }
 
+void Renderer::Impl::EnsureBlendedRenderPass(RenderTarget& target) {
+  if (target.blended_framebuffer != VK_NULL_HANDLE) {
+    return;
+  }
+  constexpr auto transfer = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  const std::array<VkAttachmentDescription, 2> attachments{{
+      {0, target.gaussian_float_color ? kGaussianColorFormat : kColorFormat,
+          VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_LOAD,
+          VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+          VK_ATTACHMENT_STORE_OP_DONT_CARE, transfer, transfer},
+      {0, kDepthFormat, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_LOAD,
+          VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+          VK_ATTACHMENT_STORE_OP_DONT_CARE, transfer, transfer},
+  }};
+  const VkAttachmentReference color{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+  const VkAttachmentReference depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+  VkSubpassDescription subpass{};
+  subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+  subpass.colorAttachmentCount = 1;
+  subpass.pColorAttachments = &color;
+  subpass.pDepthStencilAttachment = &depth;
+  constexpr auto attachment_stages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+      VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+  constexpr auto attachment_writes = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+      VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+  // The preceding render pass or tile dispatch leaves the targets in transfer
+  // source layouts. Include the transfer stage to order those transitions.
+  const std::array<VkSubpassDependency, 2> dependencies{{
+      {VK_SUBPASS_EXTERNAL, 0,
+          attachment_stages | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+              VK_PIPELINE_STAGE_TRANSFER_BIT,
+          attachment_stages, attachment_writes | VK_ACCESS_SHADER_WRITE_BIT,
+          attachment_writes | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+              VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT, 0},
+      {0, VK_SUBPASS_EXTERNAL, attachment_stages, VK_PIPELINE_STAGE_TRANSFER_BIT,
+          attachment_writes, VK_ACCESS_TRANSFER_READ_BIT, 0},
+  }};
+  VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+  info.attachmentCount = static_cast<std::uint32_t>(attachments.size());
+  info.pAttachments = attachments.data();
+  info.subpassCount = 1;
+  info.pSubpasses = &subpass;
+  info.dependencyCount = static_cast<std::uint32_t>(dependencies.size());
+  info.pDependencies = dependencies.data();
+  VkRenderPass render_pass{};
+  Check(vkCreateRenderPass(device_, &info, nullptr, &render_pass),
+      "create Forward blended render pass");
+  const std::array views{target.gaussian_float_color ? target.gaussian_color_view
+                                                    : target.color_view, target.depth_view};
+  VkFramebufferCreateInfo framebuffer{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+  framebuffer.renderPass = render_pass;
+  framebuffer.attachmentCount = static_cast<std::uint32_t>(views.size());
+  framebuffer.pAttachments = views.data();
+  framebuffer.width = target.width;
+  framebuffer.height = target.height;
+  framebuffer.layers = 1;
+  VkFramebuffer handle{};
+  const auto result = vkCreateFramebuffer(device_, &framebuffer, nullptr, &handle);
+  if (result != VK_SUCCESS) {
+    vkDestroyRenderPass(device_, render_pass, nullptr);
+    Check(result, "create Forward blended framebuffer");
+  }
+  target.blended_render_pass = render_pass;
+  target.blended_framebuffer = handle;
+}
+
 bool Renderer::Impl::EnsureOpaqueSceneTarget(RenderTarget& target) {
   auto& opaque = target.opaque_scene;
   if (opaque.framebuffer != VK_NULL_HANDLE) {
@@ -604,6 +670,10 @@ void Renderer::Impl::DestroyTarget(RenderTarget& target) noexcept {
   }
   if (target.render_pass != VK_NULL_HANDLE) {
     vkDestroyRenderPass(device_, target.render_pass, nullptr);
+  }
+  if (target.blended_framebuffer != VK_NULL_HANDLE) {
+    vkDestroyFramebuffer(device_, target.blended_framebuffer, nullptr);
+    vkDestroyRenderPass(device_, target.blended_render_pass, nullptr);
   }
   DestroyOpaqueSceneTarget(target.opaque_scene);
   DestroyShadowTarget(target.shadow);

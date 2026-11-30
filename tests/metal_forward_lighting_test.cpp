@@ -457,7 +457,7 @@ void RunSceneRefractionFixture(const merlin::render::BackendCreateInfo& info, bo
   request.products = {{Aov::Color, true}, {Aov::Depth, true},
       {Aov::PrimId, true}, {Aov::InstanceId, true}};
   std::uint64_t completion{};
-  const auto render = [&](std::uint32_t expected_draws = 2) {
+  const auto render = [&](std::uint32_t expected_draws = 2, std::uint32_t blended = 0) {
     extractor.Apply(world, world.Commit());
     request.snapshot = extractor.snapshot();
     if (gpu_scene) {
@@ -467,7 +467,7 @@ void RunSceneRefractionFixture(const merlin::render::BackendCreateInfo& info, bo
     auto result = backend->Resolve(backend->Submit(request));
     completion = result.completion_value;
     Require(result.telemetry.draw_count == expected_draws &&
-            result.telemetry.gpu_scene_draw_count == (gpu_scene ? expected_draws : 0U),
+            result.telemetry.gpu_scene_draw_count == (gpu_scene ? expected_draws - blended : 0U),
         "scene refraction changed draw counts or fell back from GPU Scene");
     return result;
   };
@@ -492,6 +492,29 @@ void RunSceneRefractionFixture(const merlin::render::BackendCreateInfo& info, bo
             rgb(hit, 2) == 0,
         "captured HDR transmission differs from the tint, exposure, depth or ID oracle");
   }
+
+  glass.alpha_mode = AlphaMode::Blended;
+  glass.parameters.base_color.w = 0.5F;
+  world.UpdateMaterial(front.material, glass);
+  const auto blended_glass = render(2, 1);
+  Require(std::abs(int(rgb(blended_glass, 0)) - 127) <= 2 &&
+          std::abs(int(rgb(blended_glass, 1)) - 39) <= 2 &&
+          blended_glass.depth.pixels[center] == 0.75F &&
+          blended_glass.instance_id.pixels[center] != opaque.instance_id.pixels[center],
+      "blended transmission did not use opaque capture and backdrop picking");
+  glass.alpha_mode = AlphaMode::Opaque;
+  glass.parameters.base_color.w = 1.0F;
+  world.UpdateMaterial(front.material, glass);
+  emission.alpha_mode = AlphaMode::Blended;
+  emission.parameters.base_color.w = 0.5F;
+  world.UpdateMaterial(backdrop.material, emission);
+  const auto blended_backdrop = render(2, 1);
+  Require(rgb(blended_backdrop, 0) == 0 && rgb(blended_backdrop, 1) == 0 &&
+          same_geometry(blended_backdrop, opaque),
+      "a blended backdrop entered the refraction capture");
+  emission.alpha_mode = AlphaMode::Opaque;
+  emission.parameters.base_color.w = 1.0F;
+  world.UpdateMaterial(backdrop.material, emission);
 
   // A slanted shading normal bends the ray toward the lower backdrop.
   // Revisiting the same scene at IOR 1 must miss that narrow strip.

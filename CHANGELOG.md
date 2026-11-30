@@ -8,6 +8,14 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+### Added
+
+- Vulkan and Metal Forward composite back-to-front alpha-blended Mesh draws
+  over the Gaussian result while preserving the underlying depth and picking
+  IDs. Hydra enables blending for the supported constant opacity inputs.
+- Blended transmissive surfaces shade against the opaque and masked Mesh
+  refraction capture and apply their fractional opacity to the composited result.
+
 ## [0.18.1] - 2026-11-30
 
 ### Added

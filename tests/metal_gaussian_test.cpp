@@ -1,4 +1,5 @@
 #include "gaussian_adaptive_fixture.hpp"
+#include "forward_output_fixture.hpp"
 
 #include <merlin/core/render_world.hpp>
 #include <merlin/extraction/scene_extractor.hpp>
@@ -260,6 +261,29 @@ int RunImages(bool gpu) {
     world.UpdateGaussian(replacement, g);
     request.snapshot = snapshot();
     Require(render().telemetry.gaussian_visible_count == 0, "all-rejected frame reused stale indirect count");
+    for (const auto raster : {merlin::render::GaussianRasterPath::SortedStream,
+             merlin::render::GaussianRasterPath::Tiled}) {
+      if (!gpu && raster == merlin::render::GaussianRasterPath::Tiled)
+        continue;
+      merlin::tests::VerifyForwardGaussianComposition([&](auto snapshot) {
+        merlin::render::RenderRequest mixed;
+        mixed.snapshot = std::move(snapshot);
+        mixed.width = mixed.height = 64;
+        mixed.clear_color = {0, 0, 0, 0};
+        mixed.products = request.products;
+        const bool device_raster = gpu && !mixed.snapshot->gaussians.empty();
+        if (device_raster) {
+          mixed.gpu_driven_gaussian.mode = merlin::render::GpuDrivenGaussianMode::Require;
+          mixed.gpu_driven_gaussian.raster = raster;
+        }
+        auto image = backend->Resolve(backend->Submit(mixed));
+        Require(!device_raster || (raster == merlin::render::GaussianRasterPath::Tiled
+                    ? image.telemetry.gaussian_gpu_tile_raster_frame_count == 1
+                    : image.telemetry.gaussian_gpu_raster_instance_count == 1),
+            "Gaussian transparency fixture did not select the requested raster path");
+        return image;
+      });
+    }
     Require(backend->statistics().validation_messages == 0, "Metal validation failed");
     std::cout << (gpu ? "GPU" : "CPU") << " Metal Gaussian image, AOV, composition, cache and in-flight tests passed\n";
     return 0;

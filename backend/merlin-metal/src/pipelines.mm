@@ -96,6 +96,25 @@ void Backend::Impl::CreateLibraryAndPipeline() {
   if (!opaque_scene_pipeline_)
     throw render::RendererError(render::RendererErrorCode::BackendFailure,
         "create Metal opaque Forward capture pipeline", String(error.localizedDescription));
+  MTLRenderPipelineDescriptor* blended = [opaque copy];
+  blended.label = @"hdMerlin blended Forward";
+  NSString* blended_name = bindless_ ? @"merlin_fragment_blended_argument_buffer"
+                                     : @"merlin_fragment_blended_conventional";
+  blended.fragmentFunction = [library_ newFunctionWithName:blended_name];
+  blended.colorAttachments[0].blendingEnabled = YES;
+  blended.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+  blended.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+  blended.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+  blended.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+  float_blended_pipeline_ = [device_ newRenderPipelineStateWithDescriptor:blended error:&error];
+  if (!float_blended_pipeline_)
+    throw render::RendererError(render::RendererErrorCode::BackendFailure,
+        "create Metal float blended Forward pipeline", String(error.localizedDescription));
+  blended.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+  blended_pipeline_ = [device_ newRenderPipelineStateWithDescriptor:blended error:&error];
+  if (!blended_pipeline_)
+    throw render::RendererError(render::RendererErrorCode::BackendFailure,
+        "create Metal blended Forward pipeline", String(error.localizedDescription));
   MTLRenderPipelineDescriptor* dome = [MTLRenderPipelineDescriptor new];
   dome.label = @"hdMerlin dome background";
   dome.vertexFunction = [library_ newFunctionWithName:@"merlin_dome_vertex"];

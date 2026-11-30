@@ -474,12 +474,6 @@ public:
     record.module = material.module;
     record.generated_parameters = material.generated_parameters;
     record.generated_resources = material.generated_resources;
-    if (record.alpha_mode == AlphaMode::Blended) {
-      record.alpha_mode = AlphaMode::Opaque;
-      fallbacks.push_back(
-          {handle, MaterialFallbackCode::UnsupportedAlphaBlend,
-              "alpha blend is unsupported; using opaque fallback"});
-    }
     if (material.base_color_texture &&
         HasMaterialFeature(record.features,
             MaterialFeature::BaseColorTexture)) {

@@ -30,7 +30,7 @@ bool NeedsOpaqueSceneCapture(const render::RenderRequest& request) {
     if (render::IsForwardTransmissiveMaterial(snapshot.materials[draw.material_index],
             snapshot.geometries[draw.geometry_index].has_texcoords)) {
       transmissive = true;
-    } else {
+    } else if (snapshot.materials[draw.material_index].alpha_mode != AlphaMode::Blended) {
       opaque = true;
     }
     if (opaque && transmissive)
@@ -114,7 +114,7 @@ void Backend::Impl::EncodeRender(id<MTLCommandBuffer> command, FrameContext& fra
     [opaque_encoder setViewport:viewport];
     [opaque_encoder setScissorRect:scissor];
     EncodeForwardMeshes(opaque_encoder, frame, request, build, lighting, frame_policy,
-        float_color, true);
+        float_color, render::ForwardMeshPass::RefractionCapture);
     [opaque_encoder endEncoding];
     frame_policy.output_transform.w = 1.0F;
   }
@@ -141,7 +141,7 @@ void Backend::Impl::EncodeRender(id<MTLCommandBuffer> command, FrameContext& fra
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
   }
   EncodeForwardMeshes(encoder, frame, request, build, lighting, frame_policy,
-      float_color, false);
+      float_color, render::ForwardMeshPass::DepthWriting);
   const auto display = render::PrepareMeshDisplay(*request.snapshot,
       request.width, request.height, request.mesh_display);
   if (!display.draws.empty()) {
@@ -224,6 +224,27 @@ void Backend::Impl::EncodeRender(id<MTLCommandBuffer> command, FrameContext& fra
     gaussian_execution_->EncodeTileRaster(*frame.gaussian_execution, command,
         frame.gaussian_color, frame.depth, frame.prim_id, frame.instance_id,
         frame.gaussian_timestamps);
+  const auto blended_draws = render::UsesForwardSurfaceMaterials(request.mesh_display.mode)
+      ? render::PrepareForwardBlendedDraws(*request.snapshot)
+      : std::vector<std::size_t>{};
+  if (!blended_draws.empty()) {
+    auto blended = [MTLRenderPassDescriptor renderPassDescriptor];
+    blended.colorAttachments[0].texture = pass.colorAttachments[0].texture;
+    blended.colorAttachments[0].loadAction = MTLLoadActionLoad;
+    blended.colorAttachments[0].storeAction = MTLStoreActionStore;
+    blended.depthAttachment.texture = frame.depth;
+    blended.depthAttachment.loadAction = MTLLoadActionLoad;
+    blended.depthAttachment.storeAction = MTLStoreActionStore;
+    encoder = [command renderCommandEncoderWithDescriptor:blended];
+    if (!encoder)
+      throw render::RendererError(render::RendererErrorCode::BackendFailure,
+          "encode Metal blended Forward pass", "renderCommandEncoder returned nil");
+    [encoder setViewport:viewport];
+    [encoder setScissorRect:scissor];
+    EncodeForwardMeshes(encoder, frame, request, build, lighting, frame_policy,
+        float_color, render::ForwardMeshPass::Blended, blended_draws);
+    [encoder endEncoding];
+  }
   if (float_color) {
     auto descriptor = [MTLComputePassDescriptor computePassDescriptor];
     if (sample_raster) {
@@ -291,7 +312,9 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
     const FrameContext& frame, const render::RenderRequest& request,
     FrameBuild& build, const render::ForwardLighting& lighting,
     const render::ForwardFramePolicy& frame_policy, bool float_color,
-    bool opaque_capture) {
+    render::ForwardMeshPass pass, std::span<const std::size_t> blended_draws) {
+  const bool opaque_capture = pass == render::ForwardMeshPass::RefractionCapture;
+  const bool blended = pass == render::ForwardMeshPass::Blended;
   const auto specular_environment = lighting.specular_texture.valid()
       ? textures_.at(lighting.specular_texture.value()).texture
       : disabled_specular_environment_;
@@ -305,7 +328,7 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
     [encoder setFragmentTexture:samples_scene ? frame.opaque_scene_depth
                                              : disabled_opaque_scene_depth_ atIndex:10];
   }
-  [encoder setDepthStencilState:depth_state_];
+  [encoder setDepthStencilState:blended ? gaussian_depth_state_ : depth_state_];
   const bool offset_surfaces = render::OffsetMeshSurfaces(request.mesh_display.mode);
   if (offset_surfaces) {
     [encoder setDepthBias:1.0F slopeScale:1.0F clamp:0.0F];
@@ -332,11 +355,12 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
                     ? gpu_scene_buffers_.draw_slot_indices
                     : nullptr);
   const auto draw_pipeline = opaque_capture ? opaque_scene_pipeline_
+      : blended ? (float_color ? float_blended_pipeline_ : blended_pipeline_)
       : (float_color ? float_pipeline_ : pipeline_);
   const auto scene_pipeline = opaque_capture ? opaque_scene_gpu_scene_pipeline_
       : (float_color ? float_gpu_scene_pipeline_ : gpu_scene_pipeline_);
   const bool gpu_scene_ready =
-      bindless_ && scene_pipeline != nil && gpu_scene_draw_slots &&
+      !blended && bindless_ && scene_pipeline != nil && gpu_scene_draw_slots &&
       gpu_scene_draw_slots->size() == request.snapshot->draws.size();
   if (gpu_scene_ready) {
     [encoder useResource:gpu_scene_buffers_.geometries
@@ -352,9 +376,12 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
                    usage:MTLResourceUsageRead
                   stages:MTLRenderStageVertex | MTLRenderStageFragment];
   }
-  const auto surface_draw_count = render::DrawMeshSurfaces(request.mesh_display.mode)
-      ? request.snapshot->draws.size() : 0;
-  for (std::size_t draw_index = 0; draw_index < surface_draw_count; ++draw_index) {
+  const auto display_mode = request.mesh_display.mode;
+  const bool use_surface_materials = render::UsesForwardSurfaceMaterials(display_mode);
+  const auto surface_draw_count = blended ? blended_draws.size()
+      : (render::DrawMeshSurfaces(display_mode) ? request.snapshot->draws.size() : 0);
+  for (std::size_t i = 0; i < surface_draw_count; ++i) {
+    const auto draw_index = blended ? blended_draws[i] : i;
     const auto& draw = request.snapshot->draws[draw_index];
     if (!ValidDrawIndices(*request.snapshot, draw)) {
       [encoder endEncoding];
@@ -373,6 +400,9 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
       continue;
     }
     const auto& material = request.snapshot->materials[draw.material_index];
+    if (!blended && use_surface_materials && material.alpha_mode == AlphaMode::Blended) {
+      continue;
+    }
     if (opaque_capture &&
         render::IsForwardTransmissiveMaterial(material, geometry_record.has_texcoords)) {
       continue;
@@ -403,11 +433,6 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
     }
     if (material.alpha_mode == AlphaMode::Masked) {
       constants.feature_mask |= kMaskedAlphaFlag;
-    } else if (material.alpha_mode == AlphaMode::Blended) {
-      constants.feature_mask &=
-          ~static_cast<std::uint32_t>(MaterialFeature::BaseColorTexture);
-      if (!opaque_capture)
-        build.telemetry.material_fallbacks.Record(MaterialFallback::BasicMaterial);
     }
     const auto ids = render::ResolveMeshAovIds(
         request.mesh_aov_ids, geometry_record.mesh, instance.instance);

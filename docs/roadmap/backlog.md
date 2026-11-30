@@ -161,8 +161,6 @@ material, lighting, fallback, compatibility, and performance evidence in the
   second consumer; retain renderer-specific policies until separately proven.
   Remaining OpenStrata integration asks are recorded in the
   [OST recheck](../reports/ost/13-2026-09-26-v0.23.8-recheck-v0.24.0-asks.md).
-- **Forward alpha blending:** Define compositing order, depth writes and
-  picking before enabling Standard Surface opacity blending.
 - **Advanced Standard Surface transmission:** Define thin-walled
   transmission and multi-interface refraction before adding volumetric
   absorption, scattering or dispersion.
