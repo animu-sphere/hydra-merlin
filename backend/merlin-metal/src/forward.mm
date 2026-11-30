@@ -409,8 +409,10 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
       if (!opaque_capture)
         build.telemetry.material_fallbacks.Record(MaterialFallback::BasicMaterial);
     }
-    constants.prim_id = static_cast<std::uint32_t>(geometry_record.mesh);
-    constants.instance_id = static_cast<std::uint32_t>(instance.instance);
+    const auto ids = render::ResolveMeshAovIds(
+        request.mesh_aov_ids, geometry_record.mesh, instance.instance);
+    constants.prim_id = ids.prim_id;
+    constants.instance_id = ids.instance_id;
 
     // Resolves one material texture binding to its native objects and its
     // argument-table slots. A binding whose resources are not resident drops

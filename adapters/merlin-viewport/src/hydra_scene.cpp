@@ -275,16 +275,14 @@ private:
     GfFrustum frustum;
     frustum.SetPerspective(kVerticalFovDegrees, aspect, near_, far_);
 
-    // Gf uses OpenGL depth in [-1, 1]. Both native backends use [0, 1], but
-    // only Vulkan's positive-height viewport needs projection Y reflected.
-    // Metal's viewport transform already maps NDC Y to its top-left target.
-    GfMatrix4d to_backend(1.0);
+    projection_ = frustum.ComputeProjectionMatrix();
+    // Keep Hydra clip depth here. The adapter converts it for the renderer.
+    // Vulkan's positive-height viewport also needs projection Y reflected.
     if (reflect_projection_y_) {
-      to_backend[1][1] = -1.0;
+      GfMatrix4d reflection(1.0);
+      reflection[1][1] = -1.0;
+      projection_ *= reflection;
     }
-    to_backend[2][2] = 0.5;
-    to_backend[3][2] = 0.5;
-    projection_ = frustum.ComputeProjectionMatrix() * to_backend;
   }
 
   GfMatrix4d view_{1.0};

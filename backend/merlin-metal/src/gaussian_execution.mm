@@ -116,7 +116,8 @@ std::shared_ptr<const GaussianExecution::Frame> GaussianExecution::Encode(
     const Mat4& view, const Mat4& projection, std::uint32_t width, std::uint32_t height,
     id<MTLCommandBuffer> command, bool device_count, bool validate,
     id<MTLCounterSampleBuffer> timestamps, bool tiled,
-    std::uint32_t requested_pair_capacity, bool adaptive_tile_bounds, TileScheduling scheduling) {
+    std::uint32_t requested_pair_capacity, bool adaptive_tile_bounds, TileScheduling scheduling,
+    const extraction::GaussianPrimIds& prim_ids) {
   if (!attributes || !width || !height || !command || command.device != device_ ||
       command.status != MTLCommandBufferStatusNotEnqueued || !command.retainedReferences ||
       (device_count && attributes->resources.size() != 1))
@@ -291,6 +292,7 @@ std::shared_ptr<const GaussianExecution::Frame> GaussianExecution::Encode(
       constants.projection_mode = static_cast<std::uint32_t>(record.projection_mode);
       constants.sorting_mode = static_cast<std::uint32_t>(frame->sorting_policy.mode);
       constants.adaptive_bounds = tiled && adaptive_tile_bounds;
+      constants.prim_id = extraction::GaussianPrimId(prim_ids, record.gaussian);
       auto encoder = [command computeCommandEncoder];
       if (!encoder)
         Fail(render::RendererErrorCode::BackendFailure, "Metal preparation encoder allocation failed");

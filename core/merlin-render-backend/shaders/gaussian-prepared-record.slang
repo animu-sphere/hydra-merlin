@@ -14,5 +14,5 @@ struct GaussianPreparedRecord
     uint resource_id_low;
     uint resource_id_high;
     uint particle_id;
-    uint padding;
+    uint prim_id;
 };

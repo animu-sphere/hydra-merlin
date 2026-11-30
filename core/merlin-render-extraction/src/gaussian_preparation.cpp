@@ -445,6 +445,9 @@ GaussianPreparationResult PrepareGaussianFrame(
       continue;
     }
 
+    const auto prim_id = options.prim_ids
+                             ? GaussianPrimId(*options.prim_ids, record.gaussian)
+                             : static_cast<std::uint32_t>(record.gaussian);
     const auto local_to_camera = Multiply(snapshot.view, record.transform);
     const auto local_to_camera_linear = LinearPart(local_to_camera);
     for (std::size_t particle = 0; particle < count; ++particle) {
@@ -522,7 +525,7 @@ GaussianPreparationResult PrepareGaussianFrame(
               EvaluateGaussianRadiance(coefficient_span,
                   record.spherical_harmonics_degree,
                   local_direction),
-              opacity, radius_pixels, raster_depth, sort_key});
+              opacity, radius_pixels, raster_depth, sort_key, prim_id});
     }
   }
 

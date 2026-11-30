@@ -235,8 +235,9 @@ elseif(MERLIN_FORWARD_MOTION_ONLY)
     endforeach()
   endforeach()
 elseif(MERLIN_FORWARD_LIGHTING_ONLY)
-  if(NOT EXISTS "${MERLIN_STAGE_DIR}/usdview-first-frame-forward-lighting.json")
-    message(FATAL_ERROR "usdview did not produce Forward lighting evidence")
+  if(NOT EXISTS "${MERLIN_STAGE_DIR}/usdview-first-frame-forward-lighting.json" OR
+     NOT EXISTS "${MERLIN_STAGE_DIR}/usdview-first-frame-directional-shadow.json")
+    message(FATAL_ERROR "usdview did not produce Forward lighting and shadow evidence")
   endif()
   set(required_phases baseline ${lighting_phases}
       directional-shadow-off directional-shadow-on directional-shadow-repeat

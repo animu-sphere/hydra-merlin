@@ -21,7 +21,9 @@ foreach(key IN ITEMS image_readback_bytes gaussian_gpu_overflow_frames
   endif()
 endforeach()
 # Tiled control/counters remain readable even when no image AOV is downloaded.
+# Each frame copies eight header words, 17 tile words and eight resource words.
+math(EXPR expected_bytes "8 * (8 + 17 + 8) * 4")
 string(JSON bytes GET "${report}" readback_bytes)
-if(NOT bytes EQUAL 992)
-  message(FATAL_ERROR "Metal viewport expected 8 * 124 telemetry bytes, got ${bytes}")
+if(NOT bytes EQUAL expected_bytes)
+  message(FATAL_ERROR "Metal viewport expected ${expected_bytes} telemetry bytes, got ${bytes}")
 endif()

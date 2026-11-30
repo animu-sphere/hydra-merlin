@@ -6,13 +6,6 @@ Active and immediately next work only. Shipped changes are in the
 
 Deferred work and future milestones are in the [backlog](backlog.md).
 
-## v0.18.1 — Forward shadow rendering
-
-- Verify camera depth and picking across shadow edits in usdview. The lighting
-  fixture's receiver pick fails after replacing the stage meshes with shadows
-  disabled, so resolve the baseline pick before testing shadow parity.
-  [Directional shadow contract](../design/forward-lighting.md#directional-shadows)
-
 ## v0.19.0 — Temporal Gaussian reuse
 
 - Establish the compatibility rules for `PreprocessOnly` reuse and verify

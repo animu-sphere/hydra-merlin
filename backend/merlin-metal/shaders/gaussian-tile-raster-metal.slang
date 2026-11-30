@@ -82,7 +82,7 @@ GaussianPreparedRecord LoadTileRasterRecord(uint index)
     record.resource_id_low = identity.x;
     record.resource_id_high = identity.y;
     record.particle_id = identity.z;
-    record.padding = identity.w;
+    record.prim_id = identity.w;
     return record;
 }
 
@@ -262,7 +262,7 @@ void RasterTile(uint3 group_id, uint3 group_thread_id, uint group_index,
                 source.radius_pixels, source.depth);
             gs_tile_raster_shape[group_index] = float4(source.inverse_conic, source.opacity);
             gs_tile_raster_radiance[group_index] = float4(source.radiance, 0.0f);
-            gs_tile_raster_ids[group_index] = uint2(source.resource_id_low, source.particle_id);
+            gs_tile_raster_ids[group_index] = uint2(source.prim_id, source.particle_id);
         }
         GroupMemoryBarrierWithGroupSync();
 

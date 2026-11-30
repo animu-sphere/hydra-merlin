@@ -140,7 +140,7 @@ void gaussian_tile_raster(uint3 group_id : SV_GroupID,
             gs_tile_raster_shape[group_index] = float4(source.inverse_conic,
                 source.opacity);
             gs_tile_raster_radiance[group_index] = float4(source.radiance, 0.0f);
-            gs_tile_raster_ids[group_index] = uint2(source.resource_id_low,
+            gs_tile_raster_ids[group_index] = uint2(source.prim_id,
                 source.particle_id);
         }
         GroupMemoryBarrierWithGroupSync();

@@ -92,10 +92,10 @@ check_compute(gaussian.prepare gaussian_prepare_compact 64
   gaussian_prepare_constants:7 gaussian_positions:0 gaussian_covariances:1
   gaussian_opacities:2 gaussian_radiance:3 gaussian_candidate_results:4
   gaussian_prepared_records:5 gaussian_prepare_counters:6)
-require_json("${_compute_json}" 176 parameters 0 type elementVarLayout binding size)
+require_json("${_compute_json}" 192 parameters 0 type elementVarLayout binding size)
 check_fields("${_compute_json}" 0
-  "local_to_camera;projection;viewport_size;sigma_extent;minimum_variance_pixels;resource_id_low;resource_id_high;particle_count;coefficients_per_particle;spherical_harmonics_degree;projection_mode;sorting_mode;adaptive_bounds"
-  "0;64;128;136;140;144;148;152;156;160;164;168;172")
+  "local_to_camera;projection;viewport_size;sigma_extent;minimum_variance_pixels;resource_id_low;resource_id_high;particle_count;coefficients_per_particle;spherical_harmonics_degree;projection_mode;sorting_mode;adaptive_bounds;prim_id"
+  "0;64;128;136;140;144;148;152;156;160;164;168;172;176")
 foreach(_matrix 0 1)
   require_json("${_compute_json}" matrix parameters 0 type elementType fields ${_matrix} type kind)
   require_json("${_compute_json}" 4 parameters 0 type elementType fields ${_matrix} type rowCount)

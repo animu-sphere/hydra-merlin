@@ -116,6 +116,7 @@ void CheckTileBinning(id<MTLDevice> device, id<MTLCommandQueue> queue,
   prepared[0].opacity = 1;
   prepared[0].radiance = {1, 0, 0};
   prepared[0].resource_id_low = 7;
+  prepared[0].prim_id = 17;
   prepared[0].particle_id = 11;
   prepared[1].center_pixels = {24, 8};
   prepared[1].radius_pixels = 3;
@@ -123,6 +124,7 @@ void CheckTileBinning(id<MTLDevice> device, id<MTLCommandQueue> queue,
   prepared[1].opacity = 1;
   prepared[1].radiance = {0, 0, 1};
   prepared[1].resource_id_low = 8;
+  prepared[1].prim_id = 18;
   prepared[1].particle_id = 12;
   auto prepared_buffer = Buffer(device, sizeof(prepared), prepared.data());
   auto control = Buffer(device, (ranges + 4) * sizeof(std::uint32_t));
@@ -247,7 +249,7 @@ void CheckTileBinning(id<MTLDevice> device, id<MTLCommandQueue> queue,
   const auto* ids = static_cast<const std::uint32_t*>(id_readback.contents);
   Require(pixels[(8 * 32 + 8) * 4] > 200 &&
       pixels[(8 * 32 + 24) * 4 + 2] > 200 &&
-      ids[8 * 32 + 8] == 7 && ids[8 * 32 + 24] == 8 &&
+      ids[8 * 32 + 8] == 17 && ids[8 * 32 + 24] == 18 &&
       ids[0] == UINT32_MAX,
       "Metal tile raster color or IDs differ from the fixture");
 }
@@ -353,7 +355,7 @@ std::array<id<MTLBuffer>, 4> Compare(id<MTLDevice> device, id<MTLCommandQueue> q
     std::vector<GaussianInstance> cpu_instances;
     for (const auto& g : reference.gaussians)
       cpu_instances.push_back({g.center_pixels, g.inverse_conic, g.radiance,
-          g.opacity, g.radius_pixels, g.depth, static_cast<std::uint32_t>(g.resource), g.particle});
+          g.opacity, g.radius_pixels, g.depth, g.prim_id, g.particle});
     cpu_image = Raster(device, command, kernels, Upload(device, cpu_instances), nil,
         static_cast<std::uint32_t>(cpu_instances.size()), opaque_depth);
   }
@@ -409,7 +411,7 @@ std::array<id<MTLBuffer>, 4> Compare(id<MTLDevice> device, id<MTLCommandQueue> q
     const auto& actual = records[sorted[i].value];
     const auto& expected = reference.gaussians[i];
     const GaussianInstance packed{actual.center_pixels, actual.inverse_conic, actual.radiance,
-        actual.opacity, actual.radius_pixels, actual.depth, actual.resource_id_low, actual.particle_id};
+        actual.opacity, actual.radius_pixels, actual.depth, actual.prim_id, actual.particle_id};
     Require(std::memcmp(static_cast<const GaussianInstance*>(instances.contents) + i,
         &packed, sizeof(packed)) == 0, "Gather changed prepared fields or raster order");
     if (actual.particle_id != expected.particle) {
@@ -422,6 +424,7 @@ std::array<id<MTLBuffer>, 4> Compare(id<MTLDevice> device, id<MTLCommandQueue> q
     }
     Require((std::uint64_t{actual.resource_id_high} << 32U | actual.resource_id_low) == expected.resource &&
         actual.particle_id == expected.particle, "Non-deterministic sorted identity");
+    Require(actual.prim_id == expected.prim_id, "Incorrect raster primitive ID");
     Near(actual.center_pixels.x, expected.center_pixels.x, "center_pixels.x");
     Near(actual.center_pixels.y, expected.center_pixels.y, "center_pixels.y");
     Near(actual.radius_pixels, expected.radius_pixels, "radius_pixels");

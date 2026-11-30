@@ -1012,8 +1012,10 @@ void Renderer::Impl::RecordForwardMeshes(VkCommandBuffer command, FrameContext& 
           push.texture_index = texture_slot.index;
           push.feature_mask |= sampler_slot.index << kSamplerIndexShift;
         }
-        push.prim_id = static_cast<std::uint32_t>(geometry.mesh);
-        push.instance_id = static_cast<std::uint32_t>(instance.instance);
+        const auto ids = render::ResolveMeshAovIds(
+            request.mesh_aov_ids, geometry.mesh, instance.instance);
+        push.prim_id = ids.prim_id;
+        push.instance_id = ids.instance_id;
         vkCmdPushConstants(command, pipeline_layout,
             VK_SHADER_STAGE_VERTEX_BIT |
                 VK_SHADER_STAGE_FRAGMENT_BIT,

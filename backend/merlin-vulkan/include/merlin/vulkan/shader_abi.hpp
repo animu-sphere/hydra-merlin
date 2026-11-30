@@ -17,7 +17,7 @@
 
 namespace merlin::vulkan::shader_abi {
 
-inline constexpr std::uint32_t kVersion = 29;
+inline constexpr std::uint32_t kVersion = 30;
 inline constexpr std::uint32_t kArtifactSchemaVersion = 2;
 
 // Derived rather than spelled out so a schema bump cannot leave the runtime
@@ -149,6 +149,7 @@ struct alignas(16) GaussianPrepareConstants {
   std::uint32_t projection_mode{};
   std::uint32_t sorting_mode{};
   std::uint32_t adaptive_bounds{};
+  std::uint32_t prim_id{};
 };
 
 struct alignas(16) GaussianPreparedRecord {
@@ -162,7 +163,7 @@ struct alignas(16) GaussianPreparedRecord {
   std::uint32_t resource_id_low{};
   std::uint32_t resource_id_high{};
   std::uint32_t particle_id{};
-  std::uint32_t padding{};
+  std::uint32_t prim_id{};
 };
 
 struct alignas(16) GaussianPrepareDispatchCounters {
@@ -536,7 +537,7 @@ static_assert(offsetof(GpuDrivenIndexedDispatchCounters,
 static_assert(sizeof(GpuDrivenForwardConstants) == 64);
 static_assert(alignof(GpuDrivenForwardConstants) == 16);
 static_assert(offsetof(GpuDrivenForwardConstants, view_projection) == 0);
-static_assert(sizeof(GaussianPrepareConstants) == 176);
+static_assert(sizeof(GaussianPrepareConstants) == 192);
 static_assert(alignof(GaussianPrepareConstants) == 16);
 static_assert(offsetof(GaussianPrepareConstants, local_to_camera) == 0);
 static_assert(offsetof(GaussianPrepareConstants, projection) == 64);
@@ -548,6 +549,7 @@ static_assert(offsetof(GaussianPrepareConstants,
                   spherical_harmonics_degree) == 160);
 static_assert(offsetof(GaussianPrepareConstants, sorting_mode) == 168);
 static_assert(offsetof(GaussianPrepareConstants, adaptive_bounds) == 172);
+static_assert(offsetof(GaussianPrepareConstants, prim_id) == 176);
 static_assert(sizeof(GaussianPreparedRecord) == 64);
 static_assert(alignof(GaussianPreparedRecord) == 16);
 static_assert(offsetof(GaussianPreparedRecord, center_pixels) == 0);
@@ -555,6 +557,7 @@ static_assert(offsetof(GaussianPreparedRecord, inverse_conic) == 16);
 static_assert(offsetof(GaussianPreparedRecord, radiance) == 32);
 static_assert(offsetof(GaussianPreparedRecord, resource_id_low) == 48);
 static_assert(offsetof(GaussianPreparedRecord, particle_id) == 56);
+static_assert(offsetof(GaussianPreparedRecord, prim_id) == 60);
 static_assert(sizeof(GaussianPrepareDispatchCounters) == 32);
 static_assert(alignof(GaussianPrepareDispatchCounters) == 16);
 static_assert(offsetof(GaussianPrepareDispatchCounters, candidate_count) == 0);

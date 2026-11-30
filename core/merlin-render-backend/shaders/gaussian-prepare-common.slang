@@ -323,7 +323,7 @@ void gaussian_prepare_compact(uint3 dispatch_thread_id : SV_DispatchThreadID)
     prepared.resource_id_low = gaussian_prepare_constants.resource_id_low;
     prepared.resource_id_high = gaussian_prepare_constants.resource_id_high;
     prepared.particle_id = particle;
-    prepared.padding = 0u;
+    prepared.prim_id = gaussian_prepare_constants.prim_id;
     StorePreparedRecord(compact_index, prepared);
     gaussian_candidate_results[particle] = kGaussianCandidateVisible;
 }

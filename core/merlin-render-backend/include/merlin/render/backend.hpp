@@ -8,12 +8,14 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include <merlin/render/output_transform.hpp>
 #include <merlin/core/material_diagnostic.hpp>
 #include <merlin/core/render_product.hpp>
 #include <merlin/extraction/frame_snapshot.hpp>
+#include <merlin/extraction/gaussian_preparation.hpp>
 
 namespace merlin::render {
 
@@ -634,6 +636,26 @@ struct MeshDisplaySettings {
   std::vector<MeshDisplayDraw> draws;
 };
 
+struct MeshAovIds {
+  std::uint32_t prim_id{};
+  std::uint32_t instance_id{};
+};
+
+// Maps full renderer handles to host-facing IDs. Packed GPU Scene instances
+// already carry caller-supplied IDs.
+using MeshAovIdOverrides = std::unordered_map<std::uint64_t, MeshAovIds>;
+
+[[nodiscard]] inline MeshAovIds ResolveMeshAovIds(
+    const MeshAovIdOverrides& overrides, std::uint64_t mesh,
+    std::uint64_t instance) {
+  const auto found = overrides.find(instance);
+  if (found != overrides.end()) {
+    return found->second;
+  }
+  return {static_cast<std::uint32_t>(mesh),
+      static_cast<std::uint32_t>(instance)};
+}
+
 struct RenderRequest {
   std::shared_ptr<const extraction::FrameSnapshot> snapshot;
   // Optional packed ABI-v1 table update. A backend accepts this only when it
@@ -658,6 +680,8 @@ struct RenderRequest {
   DebugView debug_view{DebugView::None};
   ForwardLightingSettings forward_lighting;
   MeshDisplaySettings mesh_display;
+  MeshAovIdOverrides mesh_aov_ids;
+  extraction::GaussianPrimIds gaussian_prim_ids;
 };
 
 struct ImageRgba8 {

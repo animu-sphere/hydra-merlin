@@ -190,6 +190,8 @@ public:
     native.output_transform = request.output_transform;
     native.debug_view = request.debug_view;
     native.gpu_scene_update = request.gpu_scene_update;
+    native.mesh_aov_ids = request.mesh_aov_ids;
+    native.gaussian_prim_ids = request.gaussian_prim_ids;
     switch (request.gpu_driven_indexed.mode) {
     case render::GpuDrivenIndexedMode::Disabled:
       native.gpu_driven_indexed.mode = GpuDrivenIndexedMode::Disabled;

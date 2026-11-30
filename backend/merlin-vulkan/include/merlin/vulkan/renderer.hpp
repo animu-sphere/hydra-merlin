@@ -696,6 +696,8 @@ struct RenderRequest {
   // does no per-Gaussian CPU work; frames that draw the CPU-sorted stream
   // always prepare it.
   bool gaussian_cpu_reference_validation{};
+  render::MeshAovIdOverrides mesh_aov_ids;
+  extraction::GaussianPrimIds gaussian_prim_ids;
 };
 
 enum class RendererErrorCode {

@@ -23,6 +23,7 @@ struct alignas(16) PrepareConstants {
   std::uint32_t projection_mode{};
   std::uint32_t sorting_mode{};
   std::uint32_t adaptive_bounds{};
+  std::uint32_t prim_id{};
 };
 
 struct alignas(16) PreparedRecord {
@@ -36,7 +37,7 @@ struct alignas(16) PreparedRecord {
   std::uint32_t resource_id_low{};
   std::uint32_t resource_id_high{};
   std::uint32_t particle_id{};
-  std::uint32_t padding{};
+  std::uint32_t prim_id{};
 };
 
 struct PrepareCounters {
@@ -96,12 +97,13 @@ struct alignas(16) TileRasterConstants {
   std::uint32_t ranges_offset{}, pair_capacity{}, child_ranges_offset{}, padding{};
 };
 
-static_assert(sizeof(PrepareConstants) == 176);
+static_assert(sizeof(PrepareConstants) == 192);
 static_assert(offsetof(PrepareConstants, projection) == 64);
 static_assert(offsetof(PrepareConstants, viewport_size) == 128);
 static_assert(offsetof(PrepareConstants, particle_count) == 152);
 static_assert(offsetof(PrepareConstants, sorting_mode) == 168);
 static_assert(offsetof(PrepareConstants, adaptive_bounds) == 172);
+static_assert(offsetof(PrepareConstants, prim_id) == 176);
 static_assert(sizeof(PreparedRecord) == 64);
 static_assert(offsetof(PreparedRecord, inverse_conic) == 16);
 static_assert(offsetof(PreparedRecord, opacity) == 28);
@@ -109,6 +111,7 @@ static_assert(offsetof(PreparedRecord, radiance) == 32);
 static_assert(offsetof(PreparedRecord, sort_key) == 44);
 static_assert(offsetof(PreparedRecord, resource_id_low) == 48);
 static_assert(offsetof(PreparedRecord, particle_id) == 56);
+static_assert(offsetof(PreparedRecord, prim_id) == 60);
 static_assert(sizeof(PrepareCounters) == 32);
 static_assert(offsetof(PrepareCounters, contribution_culled_count) == 20);
 static_assert(sizeof(GatherConstants) == 16);

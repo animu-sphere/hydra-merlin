@@ -33,8 +33,8 @@ cost evidence.
 **Goal:** Extend MaterialX graph and texture-coordinate coverage, add area
 lighting and support for more shadow casters and light types, and evaluate
 asynchronous material compilation, texture residency, and Forward/Visibility
-material parity. The [current roadmap](current.md#v0181--forward-shadow-rendering)
-tracks the first directional shadow profile.
+material parity. The [directional shadow contract](../design/forward-lighting.md#directional-shadows)
+defines the first profile.
 
 **Depends on:** The
 [MaterialX function boundary](../design/materialxgenslang-boundary.md),

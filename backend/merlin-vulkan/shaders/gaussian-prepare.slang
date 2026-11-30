@@ -1,7 +1,7 @@
 #include "../../../core/merlin-render-backend/shaders/gaussian-prepare-abi.slang"
 
 // This block intentionally uses a uniform descriptor: its two matrices make
-// it 176 bytes, larger than Vulkan's guaranteed 128-byte push-constant limit.
+// it larger than Vulkan's guaranteed 128-byte push-constant limit.
 [[vk::binding(7, 3)]]
 ConstantBuffer<GaussianPrepareConstants> gaussian_prepare_constants;
 

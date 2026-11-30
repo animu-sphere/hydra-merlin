@@ -1019,7 +1019,6 @@ public:
       offsetof(GaussianGpuInstance, particle_id),
   };
 
-  // The low identity word matches the CPU stream's truncated resource handle.
   static constexpr GaussianInstanceLayout kSortedGaussianInstanceLayout{
       sizeof(shader_abi::GaussianPreparedRecord),
       offsetof(shader_abi::GaussianPreparedRecord, center_pixels),
@@ -1028,7 +1027,7 @@ public:
       offsetof(shader_abi::GaussianPreparedRecord, opacity),
       offsetof(shader_abi::GaussianPreparedRecord, radius_pixels),
       offsetof(shader_abi::GaussianPreparedRecord, depth),
-      offsetof(shader_abi::GaussianPreparedRecord, resource_id_low),
+      offsetof(shader_abi::GaussianPreparedRecord, prim_id),
       offsetof(shader_abi::GaussianPreparedRecord, particle_id),
   };
 
@@ -1237,6 +1236,7 @@ public:
   detail::GaussianPreparationResult prepared_gaussians_;
   extraction::PersistentTable<extraction::GaussianRecord>
       gaussian_preparation_source_;
+  extraction::GaussianPrimIds gaussian_preparation_prim_ids_;
   Mat4 gaussian_preparation_view_;
   Mat4 gaussian_preparation_projection_;
   std::uint32_t gaussian_preparation_width_{};

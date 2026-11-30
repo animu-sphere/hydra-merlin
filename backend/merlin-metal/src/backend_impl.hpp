@@ -404,6 +404,7 @@ private:
   std::unique_ptr<GaussianResidency> gaussian_residency_;
   std::unique_ptr<GaussianExecution> gaussian_execution_;
   extraction::PersistentTable<extraction::GaussianRecord> gaussian_source_;
+  extraction::GaussianPrimIds gaussian_prim_ids_;
   extraction::GaussianPreparationCounters gaussian_counters_;
   Mat4 gaussian_view_;
   Mat4 gaussian_projection_;

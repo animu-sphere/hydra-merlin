@@ -90,7 +90,8 @@ public:
       id<MTLCommandBuffer> command, bool device_count = false, bool validate = false,
       id<MTLCounterSampleBuffer> timestamps = nil, bool tiled = false,
       std::uint32_t requested_pair_capacity = 0, bool adaptive_tile_bounds = false,
-      TileScheduling scheduling = TileScheduling::Flat);
+      TileScheduling scheduling = TileScheduling::Flat,
+      const extraction::GaussianPrimIds& prim_ids = {});
   void EncodeTileRaster(const Frame& frame, id<MTLCommandBuffer> command,
       id<MTLTexture> color, id<MTLTexture> depth, id<MTLTexture> prim_id,
       id<MTLTexture> instance_id, id<MTLCounterSampleBuffer> timestamps = nil) const;
