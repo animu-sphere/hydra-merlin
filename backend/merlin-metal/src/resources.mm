@@ -126,6 +126,7 @@ void Backend::Impl::CollectRetirements() {
 
 void Backend::Impl::Reconcile(const extraction::FrameSnapshot& snapshot, FrameBuild& build) {
   const auto begin = Clock::now();
+  // Handles and revisions can repeat across unrelated scene sources.
   std::unordered_set<std::uint64_t> active;
   for (const auto& record : snapshot.geometries) {
     active.insert(record.mesh);
@@ -142,6 +143,7 @@ void Backend::Impl::Reconcile(const extraction::FrameSnapshot& snapshot, FrameBu
   for (const auto& record : snapshot.geometries) {
     const auto found = geometries_.find(record.mesh);
     if (found != geometries_.end() &&
+        found->second.source_id == snapshot.source_id &&
         found->second.vertex_revision == record.vertex_revision &&
         found->second.index_revision == record.index_revision) {
       continue;
@@ -152,6 +154,7 @@ void Backend::Impl::Reconcile(const extraction::FrameSnapshot& snapshot, FrameBu
           "geometry payload is null");
     }
     Geometry replacement;
+    replacement.source_id = snapshot.source_id;
     replacement.vertex_revision = record.vertex_revision;
     replacement.index_revision = record.index_revision;
     replacement.index_count =
@@ -211,6 +214,7 @@ void Backend::Impl::Reconcile(const extraction::FrameSnapshot& snapshot, FrameBu
   for (const auto& record : snapshot.textures) {
     const auto found = textures_.find(record.texture);
     if (found != textures_.end() &&
+        found->second.source_id == snapshot.source_id &&
         found->second.revision == record.revision) {
       ++build.telemetry.texture_cache_hits;
       continue;
@@ -234,6 +238,7 @@ void Backend::Impl::Reconcile(const extraction::FrameSnapshot& snapshot, FrameBu
     descriptor.cpuCacheMode = MTLCPUCacheModeWriteCombined;
     descriptor.usage = MTLTextureUsageShaderRead;
     Texture replacement;
+    replacement.source_id = snapshot.source_id;
     replacement.revision = record.revision;
     const bool new_resource = found == textures_.end();
     if (new_resource) {
@@ -256,6 +261,7 @@ void Backend::Impl::Reconcile(const extraction::FrameSnapshot& snapshot, FrameBu
                            mipmapLevel:0
                              withBytes:record.pixels->data()
                            bytesPerRow:record.width * 4U];
+    replacement.binding_id = ++last_texture_binding_id_;
     build.telemetry.upload_bytes += record.pixels->size();
     ++build.telemetry.texture_cache_misses;
     ++build.telemetry.texture_reconcile_count;
@@ -283,6 +289,7 @@ void Backend::Impl::Reconcile(const extraction::FrameSnapshot& snapshot, FrameBu
   for (const auto& record : snapshot.samplers) {
     const auto found = samplers_.find(record.sampler);
     if (found != samplers_.end() &&
+        found->second.source_id == snapshot.source_id &&
         found->second.revision == record.revision) {
       continue;
     }
@@ -298,7 +305,7 @@ void Backend::Impl::Reconcile(const extraction::FrameSnapshot& snapshot, FrameBu
       (void)AcquireSlot(sampler_slots_, record.sampler,
           "allocate Metal sampler slot");
     }
-    Sampler replacement{record.revision,
+    Sampler replacement{snapshot.source_id, record.revision,
         [device_ newSamplerStateWithDescriptor:descriptor]};
     if (replacement.sampler == nil) {
       if (new_resource) {
@@ -440,51 +447,38 @@ bool Backend::Impl::EnsureOpaqueSceneTargets(FrameContext& frame, FrameBuild& bu
 void Backend::Impl::EncodeArgumentBuffer(FrameContext& frame, FrameBuild& build) {
   [argument_encoder_ setArgumentBuffer:frame.argument_buffer offset:0];
   std::vector<const Texture*> by_texture(options_.texture_capacity);
-  std::vector<std::uint64_t> texture_handles(options_.texture_capacity);
   for (const auto& [handle, texture] : textures_) {
     const auto slot = texture_slots_.Find(handle);
     if (slot) {
       by_texture[slot->index] = &texture;
-      texture_handles[slot->index] = handle;
     }
   }
   std::vector<const Sampler*> by_sampler(options_.sampler_capacity);
-  std::vector<std::uint64_t> sampler_handles(options_.sampler_capacity);
   for (const auto& [handle, sampler] : samplers_) {
     const auto slot = sampler_slots_.Find(handle);
     if (slot) {
       by_sampler[slot->index] = &sampler;
-      sampler_handles[slot->index] = handle;
     }
   }
 
   std::uint64_t updates{};
   for (std::uint32_t index = 0; index < options_.texture_capacity; ++index) {
-    const auto revision =
-        by_texture[index] == nullptr ? 0 : by_texture[index]->revision;
-    if (frame.encoded_textures[index] != texture_handles[index] ||
-        frame.encoded_texture_revisions[index] != revision) {
-      [argument_encoder_
-          setTexture:by_texture[index] == nullptr ? nil
-                                                  : by_texture[index]->texture
-             atIndex:index];
-      frame.encoded_textures[index] = texture_handles[index];
-      frame.encoded_texture_revisions[index] = revision;
+    const auto* texture = by_texture[index];
+    const auto binding = texture ? texture->binding_id : 0;
+    if (frame.encoded_texture_bindings[index] != binding) {
+      [argument_encoder_ setTexture:texture ? texture->texture : nil
+                             atIndex:index];
+      frame.encoded_texture_bindings[index] = binding;
       ++updates;
       ++build.telemetry.bindless_sampled_image_descriptor_update_count;
     }
   }
   for (std::uint32_t index = 0; index < options_.sampler_capacity; ++index) {
-    const auto revision =
-        by_sampler[index] == nullptr ? 0 : by_sampler[index]->revision;
-    if (frame.encoded_samplers[index] != sampler_handles[index] ||
-        frame.encoded_sampler_revisions[index] != revision) {
-      [argument_encoder_ setSamplerState:by_sampler[index] == nullptr
-                                             ? nil
-                                             : by_sampler[index]->sampler
+    const auto sampler = by_sampler[index] ? by_sampler[index]->sampler : nil;
+    if (frame.encoded_samplers[index] != sampler) {
+      [argument_encoder_ setSamplerState:sampler
                                  atIndex:kShaderTextureCapacity + index];
-      frame.encoded_samplers[index] = sampler_handles[index];
-      frame.encoded_sampler_revisions[index] = revision;
+      frame.encoded_samplers[index] = sampler;
       ++updates;
       ++build.telemetry.bindless_sampler_descriptor_update_count;
     }

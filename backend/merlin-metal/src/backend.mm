@@ -112,11 +112,9 @@ Backend::Impl::Impl(const render::BackendCreateInfo& info, BackendOptions option
                                                     error:&error];
         gaussian_stage_timestamps = frame.gaussian_timestamps != nil;
       }
-      frame.encoded_textures.resize(options_.texture_capacity);
-      frame.encoded_texture_revisions.resize(options_.texture_capacity);
-      frame.encoded_samplers.resize(options_.sampler_capacity);
-      frame.encoded_sampler_revisions.resize(options_.sampler_capacity);
       if (bindless_) {
+        frame.encoded_texture_bindings.resize(options_.texture_capacity);
+        frame.encoded_samplers.resize(options_.sampler_capacity);
         frame.argument_buffer =
             [device_ newBufferWithLength:argument_encoder_.encodedLength
                                  options:MTLResourceStorageModeShared];

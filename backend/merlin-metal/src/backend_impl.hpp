@@ -42,6 +42,7 @@ public:
 
 private:
   struct Geometry {
+    std::uint64_t source_id{};
     std::uint64_t vertex_revision{};
     std::uint64_t index_revision{};
     id<MTLBuffer> vertices;
@@ -51,12 +52,16 @@ private:
   };
 
   struct Texture {
+    std::uint64_t source_id{};
     std::uint64_t revision{};
+    // Identifies the native texture encoded in a frame's argument buffer.
+    std::uint64_t binding_id{};
     id<MTLTexture> texture;
     std::uint64_t bytes{};
   };
 
   struct Sampler {
+    std::uint64_t source_id{};
     std::uint64_t revision{};
     id<MTLSamplerState> sampler;
   };
@@ -120,10 +125,9 @@ private:
     std::shared_ptr<const GaussianExecution::Frame> gaussian_execution;
     id<MTLBuffer> gaussian_telemetry = nil;
     id<MTLCounterSampleBuffer> gaussian_timestamps = nil;
-    std::vector<std::uint64_t> encoded_textures;
-    std::vector<std::uint64_t> encoded_texture_revisions;
-    std::vector<std::uint64_t> encoded_samplers;
-    std::vector<std::uint64_t> encoded_sampler_revisions;
+    std::vector<std::uint64_t> encoded_texture_bindings;
+    // Keep the encoded samplers alive until this frame can be reused.
+    std::vector<id<MTLSamplerState>> encoded_samplers;
   };
 
   struct Pending {
@@ -432,6 +436,7 @@ private:
   std::unordered_map<std::uint64_t, Geometry> geometries_;
   std::unordered_map<std::uint64_t, Texture> textures_;
   std::unordered_map<std::uint64_t, Sampler> samplers_;
+  std::uint64_t last_texture_binding_id_{};
   std::vector<Retirement> retirements_;
   std::vector<FrameContext> frames_;
   std::unordered_map<std::uint64_t, Pending> pending_;

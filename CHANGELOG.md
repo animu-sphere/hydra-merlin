@@ -16,6 +16,11 @@ after its public API and release process are established.
 - Blended transmissive surfaces shade against the opaque and masked Mesh
   refraction capture and apply their fractional opacity to the composited result.
 
+### Fixed
+
+- Metal refreshes Mesh, texture, and sampler resources when switching between
+  scenes that reuse the same resource handles and revisions.
+
 ## [0.18.1] - 2026-11-30
 
 ### Added

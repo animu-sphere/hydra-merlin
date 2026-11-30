@@ -403,6 +403,49 @@ int main() {
   assert(replacement_stats.texture_slots.reuses >= 1);
   assert(replacement_stats.sampler_slots.in_use == 1);
   assert(replacement_stats.sampler_slots.reuses >= 1);
+
+  // Independent sources reuse numeric resource handles and revisions. A
+  // source switch must refresh warm argument buffers and preserve pending work.
+  const auto textured_snapshot = [&](merlin::TextureDescriptor image,
+                                     merlin::SamplerDescriptor filtering) {
+    merlin::RenderWorld scene;
+    merlin::InstanceDescriptor draw;
+    draw.mesh = scene.CreateMesh(mesh);
+    auto surface = material;
+    surface.parameters.base_color = {1, 1, 1, 1};
+    surface.base_color_texture = merlin::TextureBinding{
+        scene.CreateTexture(image), scene.CreateSampler(filtering), 0};
+    draw.material = scene.CreateMaterial(surface);
+    scene.CreateInstance(draw);
+    merlin::extraction::SceneExtractor source;
+    source.Apply(scene, scene.Commit());
+    return source.snapshot();
+  };
+  texture.pixels = {255, 0, 0, 255};
+  const auto red_source = textured_snapshot(texture, sampler);
+  texture.pixels = {0, 0, 255, 255};
+  sampler.address_u = merlin::AddressMode::ClampToEdge;
+  const auto blue_source = textured_snapshot(texture, sampler);
+  for (unsigned i = 0; i < create_info.frames_in_flight; ++i) {
+    assert(CenterChannel(Render(*backend, red_source), 0) == 255);
+  }
+  merlin::render::RenderRequest source_switch;
+  source_switch.snapshot = red_source;
+  source_switch.width = source_switch.height = 64;
+  source_switch.products = {{merlin::Aov::Color, true}};
+  const auto pending_red = backend->Submit(source_switch);
+  source_switch.snapshot = blue_source;
+  const auto blue = backend->Resolve(backend->Submit(source_switch));
+  const auto red = backend->Resolve(pending_red);
+  assert(CenterChannel(red, 0) == 255 && CenterChannel(red, 2) == 0);
+  assert(CenterChannel(blue, 0) == 0 && CenterChannel(blue, 2) == 255);
+  assert(blue.telemetry.texture_reconcile_count == 1);
+  assert(blue.telemetry.sampler_reconcile_count == 1);
+  if (backend->capabilities().bindless_textures) {
+    assert(blue.telemetry.bindless_sampled_image_descriptor_update_count == 1);
+    assert(blue.telemetry.bindless_sampler_descriptor_update_count == 1);
+  }
+  assert(CenterChannel(Render(*backend, red_source), 0) == 255);
   assert(backend->statistics().validation_messages == 0);
 
   CAMetalLayer* layer = [CAMetalLayer layer];
