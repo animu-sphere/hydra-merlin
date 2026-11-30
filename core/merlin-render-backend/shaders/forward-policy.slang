@@ -718,10 +718,89 @@ float ForwardRayExit(float plane, float slope, float limit)
 }
 
 [ForceInline]
-float ForwardOpaqueDepthAt(float2 position, uint2 extent)
+int2 ForwardOpaquePixel(float2 position, int2 last_pixel)
 {
-    int2 pixel = clamp(int2(position), int2(0), int2(extent) - 1);
+    return clamp(int2(position), int2(0), last_pixel);
+}
+
+[ForceInline]
+float ForwardOpaqueDepthAt(int2 pixel)
+{
     return opaque_scene_depth.Load(int3(pixel, 0));
+}
+
+// Allow for rounding when reconstructing device depth from D32F samples.
+static const float kOpaqueDepthTolerance = 4.7683716e-7f;
+
+[ForceInline]
+float ForwardOpaqueDepthSlope(float depth, int2 pixel, int2 axis, int2 last_pixel)
+{
+    // Prefer the smaller one-sided difference to avoid fitting a surface
+    // across a silhouette. Clear depth and viewport edges supply no slope.
+    int2 previous = pixel - axis;
+    int2 next = pixel + axis;
+    float before = any(previous < 0) ? 1.0f : ForwardOpaqueDepthAt(previous);
+    float after = any(next > last_pixel) ? 1.0f : ForwardOpaqueDepthAt(next);
+    if (before >= 1.0f)
+        return after < 1.0f ? after - depth : 0.0f;
+    if (after >= 1.0f)
+        return depth - before;
+    float backward = depth - before;
+    float forward = after - depth;
+    return abs(backward) < abs(forward) ? backward : forward;
+}
+
+[ForceInline]
+bool SampleForwardOpaqueHit(float3 start, float3 span, int2 pixel,
+    int2 last_pixel, out float3 radiance)
+{
+    radiance = float3(0.0f);
+    float depth = ForwardOpaqueDepthAt(pixel);
+    float2 center = float2(pixel) + 0.5f;
+    float2 slope = float2(
+        ForwardOpaqueDepthSlope(depth, pixel, int2(1, 0), last_pixel),
+        ForwardOpaqueDepthSlope(depth, pixel, int2(0, 1), last_pixel));
+    // Device depth is affine over a rasterized triangle. Intersect the ray
+    // with the local plane instead of the staircase of texel-center depths.
+    float closing_speed = span.z - dot(slope, span.xy);
+    float gap = depth - start.z + dot(slope, start.xy - center);
+    if (closing_speed <= 0.0f || gap <= 0.0f || gap > closing_speed)
+        return false;
+    float2 hit = start.xy + span.xy * (gap / closing_speed);
+    // Restrict extrapolation to the immediate neighborhood of the depth sample.
+    if (any(abs(hit - center) > 1.5f) ||
+        any(hit < 0.0f) || any(hit >= float2(last_pixel + 1)))
+        return false;
+
+    // Filter scene-linear radiance at subpixel coordinates. Only use depths
+    // consistent with the local plane, and require the hit's own texel.
+    float tolerance = kOpaqueDepthTolerance + 0.25f * (abs(slope.x) + abs(slope.y));
+    int2 hit_pixel = int2(hit);
+    int2 base = int2(floor(hit - 0.5f));
+    float2 fraction = frac(hit - 0.5f);
+    float3 sum = float3(0.0f);
+    float total_weight = 0.0f;
+    for (int y = 0; y < 2; ++y)
+    {
+        for (int x = 0; x < 2; ++x)
+        {
+            int2 tap = clamp(base + int2(x, y), int2(0), last_pixel);
+            float tap_depth = ForwardOpaqueDepthAt(tap);
+            float expected = depth + dot(slope, float2(tap - pixel));
+            if (tap_depth <= start.z || tap_depth >= 1.0f || abs(tap_depth - expected) > tolerance)
+            {
+                if (all(tap == hit_pixel))
+                    return false;
+                continue;
+            }
+            float weight = (x == 0 ? 1.0f - fraction.x : fraction.x) *
+                (y == 0 ? 1.0f - fraction.y : fraction.y);
+            sum += weight * opaque_scene_color.Load(int3(tap, 0)).rgb;
+            total_weight += weight;
+        }
+    }
+    radiance = sum / total_weight;
+    return true;
 }
 
 [ForceInline]
@@ -757,53 +836,43 @@ bool SampleForwardOpaqueScene(ForwardVertexOutput input, DrawConstants draw,
     if (!all(isfinite(end)) || depth_span <= 0.0f)
         return false;
 
-    // The projected ray is a line in framebuffer coordinates and device
-    // depth. Recheck the texel at the candidate intersection to avoid
-    // sampling across depth discontinuities.
+    // The projected ray is a line in framebuffer coordinates and device depth.
 #ifdef MERLIN_METAL_OPAQUE_SCENE
     end.y = -end.y;
 #endif
-    float2 delta = (end.xy * 0.5f + 0.5f) * float2(extent) - input.position.xy;
+    float3 origin = input.position.xyz;
+    float2 delta = (end.xy * 0.5f + 0.5f) * float2(extent) - origin.xy;
+    int2 last_pixel = int2(extent) - 1;
     int steps = int(clamp(ceil(max(abs(delta.x), abs(delta.y))), 1.0f, 32.0f));
     for (int step = 1; step <= steps; ++step)
     {
         float t = float(step) / float(steps);
-        float scene_depth = ForwardOpaqueDepthAt(input.position.xy + delta * t, extent);
-        float hit_t = (scene_depth - input.position.z) / depth_span;
+        int2 probe = ForwardOpaquePixel(origin.xy + delta * t, last_pixel);
+        float scene_depth = ForwardOpaqueDepthAt(probe);
+        float hit_t = (scene_depth - origin.z) / depth_span;
         if (scene_depth < 1.0f && hit_t > 0.0f && hit_t <= t)
         {
-            // Refine the crossing when the first sample is already behind a
-            // sloping surface. Reject discontinuities by checking the depth
-            // at the intersection reconstructed from the final sample.
-            float2 hit = input.position.xy + delta * hit_t;
-            if (ForwardOpaqueDepthAt(hit, extent) != scene_depth)
+            int2 pixel = ForwardOpaquePixel(origin.xy + delta * hit_t, last_pixel);
+            if (abs(ForwardOpaqueDepthAt(pixel) - scene_depth) > kOpaqueDepthTolerance)
             {
+                // Localize a crossing before reconstructing the subpixel hit.
                 float lo = float(step - 1) / float(steps);
                 float hi = t;
                 for (int refine = 0; refine < 6; ++refine)
                 {
                     float middle = (lo + hi) * 0.5f;
-                    float depth = ForwardOpaqueDepthAt(input.position.xy + delta * middle, extent);
-                    float depth_t = (depth - input.position.z) / depth_span;
+                    int2 middle_pixel = ForwardOpaquePixel(origin.xy + delta * middle, last_pixel);
+                    float depth = ForwardOpaqueDepthAt(middle_pixel);
+                    float depth_t = (depth - origin.z) / depth_span;
                     if (depth < 1.0f && depth_t > 0.0f && depth_t <= middle)
-                    {
                         hi = middle;
-                        scene_depth = depth;
-                        hit_t = depth_t;
-                    }
                     else
-                    {
                         lo = middle;
-                    }
                 }
-                hit = input.position.xy + delta * hit_t;
+                pixel = ForwardOpaquePixel(origin.xy + delta * hi, last_pixel);
             }
-            if (all(hit >= 0.0f) && all(hit < float2(extent)) &&
-                ForwardOpaqueDepthAt(hit, extent) == scene_depth)
-            {
-                radiance = opaque_scene_color.Load(int3(int2(hit), 0)).rgb;
+            if (SampleForwardOpaqueHit(origin, float3(delta, depth_span), pixel, last_pixel, radiance))
                 return true;
-            }
         }
     }
     return false;

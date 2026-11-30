@@ -486,13 +486,38 @@ int main(int argc, char** argv) try {
   mesh.normals.assign(4, {static_cast<float>(std::sin(incident)), 0.0F, 0.5F});
   world.UpdateMesh(instance.mesh, mesh);
   const auto bent_scene = render_scene_refraction();
+  const auto bent_rgb = center(bent_scene);
   material.parameters.specular_ior = 1.0F;
   world.UpdateMaterial(instance.material, material, merlin::ChangeAspect::MaterialParameters);
   const auto straight_scene = render_scene_refraction();
-  if (center(bent_scene)[0] < 70 || center(straight_scene) != no_transmission ||
+  if (bent_rgb[0] < 70 || center(straight_scene) != no_transmission ||
       !same_geometry(bent_scene, straight_scene) ||
       straight_scene.counters.pipeline_creation_count != 0) {
     throw std::runtime_error("scene transmission did not follow the refracted ray or reuse its pipeline");
+  }
+
+  // Tilt the broad backdrop so depth decreases along the bent ray. The
+  // intersection can fall between texel centers even though the surface is
+  // continuous. Shift the backdrop by a fraction of a pixel to move that crossing.
+  material.parameters.specular_ior = 1.5F;
+  world.UpdateMaterial(instance.material, material, merlin::ChangeAspect::MaterialParameters);
+  backdrop.transform.values[0] = 1.0F;
+  backdrop.transform.values[2] = -0.5F;
+  for (const float offset : {0.0F, 1.0F / 128.0F}) {
+    backdrop.transform.values[12] = offset;
+    world.UpdateInstance(backdrop_instance, backdrop);
+    const auto sloped_scene = render_scene_refraction();
+    for (int y = 26; y <= 38; ++y) {
+      for (int x = 26; x <= 38; ++x) {
+        const auto pixel = y * sloped_scene.color.row_pitch_bytes + x * 4;
+        if (std::abs(int(sloped_scene.color.pixels[pixel]) - int(bent_rgb[0])) > 2 ||
+            std::abs(int(sloped_scene.color.pixels[pixel + 1]) - int(bent_rgb[1])) > 2 ||
+            sloped_scene.color.pixels[pixel + 2] != bent_rgb[2]) {
+          throw std::runtime_error("sloped refraction backdrop has a discontinuity at (" +
+              std::to_string(x) + ", " + std::to_string(y) + ")");
+        }
+      }
+    }
   }
   std::cout << mode << ": opaque scene refraction, HDR color, miss and AOVs passed\n";
   identities.pop_back();
