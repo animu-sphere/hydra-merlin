@@ -11,6 +11,25 @@ Legend: ✅ done
 
 ---
 
+## Forward transparency and Metal scene switching — 2026-11-30
+
+On Windows with an RTX A5000, Vulkan SDK 1.4.350, and OpenUSD 26.08,
+all 19 focused tests passed for `790d53d`. The four Forward modes exercised
+opaque-only refraction capture. The three Gaussian raster paths exercised
+source-over ordering, opaque depth rejection, and Gaussian picking.
+[Vulkan implementation and validation](https://github.com/animu-sphere/hydra-merlin/pull/192)
+
+On Apple M3 with macOS 15.7.9, Xcode 16.4, and Slang 2026.8, Core + Metal
+Release passed 38 of 38 tests on `f773e65` with the Metal scene-switch fix.
+Native composition covered CPU-sorted, GPU-sorted, and tiled Gaussians.
+The Forward fixture checked opaque-only refraction capture in direct and GPU
+Scene draws. The scene-switch test verified texture and sampler rebinding while
+an earlier frame was pending, then restored the first scene.
+
+With OpenUSD 26.08 on the same Mac, all 10 focused tests passed, including
+Hydra MaterialX opacity translation, installed plugin discovery, native HgiMetal
+AOVs, and the usdview Tier 0 and HgiMetal Forward comparisons.
+
 ## HgiMetal 8K Gaussian tile scheduling selector — 2026-11-29
 
 A Release prototype on `6011770` used Apple M3 with 24 GB of unified memory,
