@@ -36,6 +36,7 @@ struct GaussianPrepareConstants
     uint projection_mode;
     uint sorting_mode;
     uint adaptive_bounds;
+    uint prim_id;
 };
 
 #include "gaussian-prepared-record.slang"

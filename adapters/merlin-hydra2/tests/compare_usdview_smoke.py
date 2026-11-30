@@ -332,6 +332,7 @@ def main() -> None:
             for key in ("backend", "off_policy", "white_off_policy"):
                 if forward_reports[0].get(key) != forward_reports[1].get(key):
                     raise ValueError(f"lighting {key} differs between presentation paths")
+    shadow_reports = []
     if args.forward_lighting_only:
         for directory in (args.tier0, args.gpu_copy):
             report = json.loads((directory / "usdview-first-frame-forward-output.json").read_text(encoding="utf-8"))
@@ -345,6 +346,15 @@ def main() -> None:
                               for label in ("off", "on", "repeat", "caster-moved",
                                             "caster-moved-off", "caster-restored",
                                             "sun-rotated", "sun-restored", "restored"))
+        for directory in (args.tier0, args.gpu_copy):
+            report = json.loads((directory / "usdview-first-frame-directional-shadow.json")
+                                .read_text(encoding="utf-8"))
+            if (report["schema"] != "merlin-usdview-directional-shadow/v1" or
+                    tuple(report["phases"]) != shadow_phases):
+                raise ValueError(f"missing or reordered shadow phases in {directory}")
+            shadow_reports.append(report)
+        if shadow_reports[0] != shadow_reports[1]:
+            raise ValueError("shadow camera depth or picking differs between presentation paths")
         phases += OUTPUT_PHASES + LIGHT_SWITCH_PHASES + POINT_LIGHT_PHASES + SPOT_LIGHT_PHASES + shadow_phases
 
     images = [
@@ -367,6 +377,7 @@ def main() -> None:
             for directory in (() if forward_only else (args.tier0, args.gpu_copy))
         ],
         "forward_lighting": forward_reports if args.forward_lighting_only else [],
+        "directional_shadow": shadow_reports,
         "forward_motion": forward_reports if args.forward_motion_only else [],
         "forward_navigation": forward_reports if args.forward_navigation_only else [],
         "forward_scene": forward_reports if args.forward_scene_only else [],

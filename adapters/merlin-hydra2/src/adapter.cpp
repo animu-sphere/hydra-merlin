@@ -86,6 +86,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <charconv>
 #include <cctype>
 #include <chrono>
@@ -2034,13 +2035,11 @@ bool IsInCollection(const SdfPath& path,
       });
 }
 
-bool HasRequestedRenderTag(const SdfPath& path,
-    const TfTokenVector& render_tags,
-    HdRenderIndex* render_index) {
+bool HasRequestedRenderTag(const HdRprim* rprim,
+    const TfTokenVector& render_tags) {
   if (render_tags.empty()) {
     return true;
   }
-  const HdRprim* rprim = render_index->GetRprim(path);
   return rprim != nullptr &&
          std::find(render_tags.begin(), render_tags.end(),
              rprim->GetRenderTag()) != render_tags.end();
@@ -2551,19 +2550,36 @@ public:
     std::scoped_lock lock(mutex_);
     std::uint64_t render_world_update_ns{};
 
+    merlin::render::RenderRequest request;
+    const bool needs_ids = std::any_of(bindings.begin(), bindings.end(),
+        [](const auto& binding) {
+          return binding.aovName == HdAovTokens->primId ||
+                 binding.aovName == HdAovTokens->instanceId;
+        });
     const auto visibility_update_start = CpuClock::now();
     for (auto& [path_string, mesh] : meshes_) {
       const SdfPath path(path_string);
-      const bool selected =
-          IsInCollection(path, collection) &&
-          HasRequestedRenderTag(path, render_tags, render_index);
+      const bool included = IsInCollection(path, collection);
+      const auto* prim = included && (needs_ids || !render_tags.empty())
+                             ? render_index->GetRprim(path)
+                             : nullptr;
+      const bool selected = included && HasRequestedRenderTag(prim, render_tags);
       const bool visible = mesh.authored_visible && selected;
+      const bool map_ids = needs_ids && visible && prim != nullptr;
       for (std::size_t i = 0; i < mesh.instances.size(); ++i) {
         auto& descriptor = mesh.instance_descriptors[i];
         if (descriptor.visible != visible) {
           descriptor.visible = visible;
           world_.UpdateInstance(mesh.instances[i], descriptor,
               merlin::ChangeAspect::Visibility);
+        }
+        if (map_ids) {
+          const auto instance_id = prim->GetInstancerId().IsEmpty()
+                                       ? std::numeric_limits<std::uint32_t>::max()
+                                       : static_cast<std::uint32_t>(i);
+          request.mesh_aov_ids.emplace(mesh.instances[i].value(),
+              merlin::render::MeshAovIds{
+                  static_cast<std::uint32_t>(prim->GetPrimId()), instance_id});
         }
       }
     }
@@ -2572,12 +2588,15 @@ public:
     const HdCamera* camera = state.GetCamera();
     const auto camera_key = camera ? camera->GetId().GetString() : "__merlinViewportCamera";
     const auto view_matrix = state.GetWorldToViewMatrix();
-    auto projection_matrix = state.GetProjectionMatrix();
+    // Hydra supplies [-1, 1] clip depth. Normalize it at the renderer
+    // boundary so Hdx can unproject depth AOV values back to the same camera.
+    GfMatrix4d to_backend(1.0);
+    to_backend[2][2] = 0.5;
+    to_backend[3][2] = 0.5;
     if (reflect_hgi_projection_y_) {
-      GfMatrix4d reflection(1.0);
-      reflection[1][1] = -1.0;
-      projection_matrix *= reflection;
+      to_backend[1][1] = -1.0;
     }
+    const auto projection_matrix = state.GetProjectionMatrix() * to_backend;
     const auto camera_update_start = CpuClock::now();
     const auto active_camera = SyncCameraLocked(camera_key,
         ToMerlinMatrix(view_matrix), ToMerlinMatrix(projection_matrix));
@@ -2773,8 +2792,13 @@ public:
         changes.empty() ? merlin::extraction::SnapshotBuildCounters{}
                         : snapshot->build_counters;
     ReportTextureDisablementLocked(*snapshot);
-    merlin::render::RenderRequest request;
     request.snapshot = snapshot;
+    for (const auto& [path, gaussian] : gaussians_) {
+      if (const auto* prim = render_index->GetRprim(SdfPath(path))) {
+        request.gaussian_prim_ids.emplace(gaussian.gaussian.value(),
+            static_cast<std::uint32_t>(prim->GetPrimId()));
+      }
+    }
     request.output_transform = output_transform_;
     request.debug_view = debug_view_;
     request.forward_lighting.explicit_lights = true;
@@ -2816,9 +2840,11 @@ public:
         for (std::size_t i = 0; i < mesh.instances.size(); ++i) {
           const auto& instance = mesh.instance_descriptors[i];
           if (instance.visible) {
+            const auto ids = merlin::render::ResolveMeshAovIds(
+                request.mesh_aov_ids, mesh.mesh.value(),
+                mesh.instances[i].value());
             display.draws.push_back({vertices, instance.transform,
-                static_cast<std::uint32_t>(mesh.mesh.value()),
-                static_cast<std::uint32_t>(mesh.instances[i].value())});
+                ids.prim_id, ids.instance_id});
           }
         }
       }
@@ -3080,6 +3106,9 @@ public:
 
     if (buffers_written != 0) {
       if (const auto marker_path = RegressionLogPath()) {
+        const auto phase = RegressionPhase();
+        const bool capture_camera_depth = phase.starts_with("directional-shadow-");
+        std::uint64_t camera_depth_checksum = 14695981039346656037ULL;
         std::size_t covered_pixels{};
         std::uint64_t covered_x_sum{};
         std::uint64_t covered_y_sum{};
@@ -3091,7 +3120,12 @@ public:
                 static_cast<std::size_t>(y) *
                     (result.depth.row_pitch_bytes / sizeof(float)) +
                 x;
-            if (result.depth.pixels[index] < 1.0F) {
+            const auto depth = result.depth.pixels[index];
+            if (capture_camera_depth) {
+              camera_depth_checksum ^= std::bit_cast<std::uint32_t>(depth);
+              camera_depth_checksum *= 1099511628211ULL;
+            }
+            if (depth < 1.0F) {
               ++covered_pixels;
               covered_x_sum += x;
               covered_y_sum += y;
@@ -3172,7 +3206,7 @@ public:
         const HdMerlinHgiMetalBridgeStatus hgi_metal_status{};
 #endif
         stream << "schema_version=4"
-               << " phase=" << RegressionPhase()
+               << " phase=" << phase
                << " scene_revision=" << result.scene_revision
                << " completion_value=" << result.completion_value
                << " draw_count=" << snapshot->draws.size()
@@ -3273,6 +3307,8 @@ public:
                << " covered_pixels=" << covered_pixels
                << " covered_x_sum=" << covered_x_sum
                << " covered_y_sum=" << covered_y_sum
+               << " camera_depth_checksum="
+               << (capture_camera_depth ? camera_depth_checksum : 0U)
                << " textured_materials=" << textured_materials
                << " vertex_color_materials=" << vertex_color_materials
                << " neutral_vertex_color_materials="

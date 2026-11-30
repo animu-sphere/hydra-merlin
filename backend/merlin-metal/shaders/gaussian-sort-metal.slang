@@ -30,7 +30,7 @@ GaussianPreparedRecord LoadSortPreparedRecord(uint index)
     record.resource_id_low = identity.x;
     record.resource_id_high = identity.y;
     record.particle_id = identity.z;
-    record.padding = identity.w;
+    record.prim_id = identity.w;
     return record;
 }
 

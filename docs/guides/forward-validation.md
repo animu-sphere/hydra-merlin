@@ -110,6 +110,12 @@ red contribution in shadow and retains green fill. Moving the caster or
 rotating the light clears the receiver's center. Restoring each transform
 recovers the shadowed image, and disabling shadows recovers the unshadowed
 image. The presentation comparison includes all nine shadow captures.
+Each capture picks the receiver and caster through usdview and checks their
+USD paths and reconstructed world-space depth. The full camera-depth checksum
+must match across lighting edits at each caster pose, change when the caster
+moves, and match again when the caster returns. The lighting gate writes
+`usdview-first-frame-directional-shadow.json` and compares its evidence across
+Tier 0 and the native Hgi bridge.
 
 ### External scene
 

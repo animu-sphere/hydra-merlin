@@ -2,12 +2,22 @@
 
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 #include <merlin/core/types.hpp>
 #include <merlin/extraction/frame_snapshot.hpp>
 
 namespace merlin::extraction {
+
+using GaussianPrimIds = std::unordered_map<std::uint64_t, std::uint32_t>;
+
+[[nodiscard]] inline std::uint32_t GaussianPrimId(
+    const GaussianPrimIds& ids, std::uint64_t resource) {
+  const auto found = ids.find(resource);
+  return found != ids.end() ? found->second
+                            : static_cast<std::uint32_t>(resource);
+}
 
 struct GaussianPreparationOptions {
   std::uint32_t width{};
@@ -17,6 +27,8 @@ struct GaussianPreparationOptions {
   // A sub-pixel low-pass floor keeps the inverse conic finite and prevents
   // point-sized kernels from disappearing between samples.
   float minimum_variance_pixels{0.25F};
+  // Optional raster IDs, borrowed for the duration of PrepareGaussianFrame.
+  const GaussianPrimIds* prim_ids{};
 };
 
 struct PreparedGaussian {
@@ -31,6 +43,7 @@ struct PreparedGaussian {
   float radius_pixels{};
   float depth{};
   float sort_key{};
+  std::uint32_t prim_id{};
 };
 
 struct GaussianPreparationCounters {

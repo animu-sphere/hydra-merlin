@@ -69,9 +69,9 @@ void gaussian_metal_gather(uint3 dispatch_thread_id : SV_DispatchThreadID)
         gaussian_gather_prepared.Load(source + 8u));
     gaussian_gather_instances.Store(target + MERLIN_GAUSSIAN_DEPTH,
         gaussian_gather_prepared.Load(source + 12u));
-    // Picking uses the same low resource word as the CPU raster path.
+    // Picking uses the same primitive ID as the CPU raster path.
     gaussian_gather_instances.Store(target + MERLIN_GAUSSIAN_RESOURCE,
-        gaussian_gather_prepared.Load(source + 48u));
+        gaussian_gather_prepared.Load(source + 60u));
     gaussian_gather_instances.Store(target + MERLIN_GAUSSIAN_PARTICLE,
         gaussian_gather_prepared.Load(source + 56u));
     if (index + 1u == count)

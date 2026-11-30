@@ -30,7 +30,8 @@ void Backend::Impl::PrepareGaussianExecution(const render::RenderRequest& reques
           request.width, request.height, command, false, capabilities_.validation_enabled,
           frame.gaussian_timestamps, wants_tiles,
           request.gpu_driven_gaussian.tile_pair_capacity,
-          request.gpu_driven_gaussian.adaptive_tile_bounds, scheduling);
+          request.gpu_driven_gaussian.adaptive_tile_bounds, scheduling,
+          request.gaussian_prim_ids);
     } catch (const render::RendererError& error) {
       if (!wants_tiles || mode != render::GpuDrivenGaussianMode::Prefer ||
           (error.code() != render::RendererErrorCode::Unsupported &&
@@ -48,7 +49,8 @@ void Backend::Impl::PrepareGaussianExecution(const render::RenderRequest& reques
       execution = gaussian_execution_->Encode(attributes,
           request.snapshot->view, request.snapshot->projection,
           request.width, request.height, command, false, capabilities_.validation_enabled,
-          frame.gaussian_timestamps);
+          frame.gaussian_timestamps, false, 0, false,
+          GaussianExecution::TileScheduling::Flat, request.gaussian_prim_ids);
       ++build.telemetry.gaussian_gpu_fallback_count;
     }
     // Read only bounded per-resource counters and draw arguments after all
@@ -250,6 +252,7 @@ void Backend::Impl::PrepareGaussians(const render::RenderRequest& request,
   const auto& snapshot = *request.snapshot;
   const bool cache_hit = gaussian_cache_valid_ &&
                          gaussian_source_.table_identity() == snapshot.gaussians.table_identity() &&
+                         gaussian_prim_ids_ == request.gaussian_prim_ids &&
                          gaussian_view_.values == snapshot.view.values &&
                          gaussian_projection_.values == snapshot.projection.values &&
                          gaussian_width_ == request.width && gaussian_height_ == request.height;
@@ -257,8 +260,10 @@ void Backend::Impl::PrepareGaussians(const render::RenderRequest& request,
     ++build.telemetry.gaussian_preparation_cache_hits;
   } else {
     const auto begin = Clock::now();
+    auto prim_ids = request.gaussian_prim_ids;
     const auto prepared = extraction::PrepareGaussianFrame(
-        snapshot, {request.width, request.height});
+        snapshot, {.width = request.width, .height = request.height,
+                      .prim_ids = &prim_ids});
     build.gaussian_preparation_ns = DurationNs(begin, Clock::now());
     const auto count = prepared.gaussians.size();
     // ByteAddressBuffer loads use 32-bit byte offsets in the shader.
@@ -282,7 +287,7 @@ void Backend::Impl::PrepareGaussians(const render::RenderRequest& request,
         const auto& g = prepared.gaussians[i];
         target[i] = {g.center_pixels, g.inverse_conic, g.radiance,
             g.opacity, g.radius_pixels, g.depth,
-            static_cast<std::uint32_t>(g.resource), g.particle};
+            g.prim_id, g.particle};
       }
       ++build.telemetry.allocation_count;
     }
@@ -290,6 +295,7 @@ void Backend::Impl::PrepareGaussians(const render::RenderRequest& request,
     gaussian_buffer_ = buffer;
     gaussian_counters_ = prepared.counters;
     gaussian_source_ = snapshot.gaussians;
+    gaussian_prim_ids_ = std::move(prim_ids);
     gaussian_view_ = snapshot.view;
     gaussian_projection_ = snapshot.projection;
     gaussian_width_ = request.width;

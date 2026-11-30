@@ -19,8 +19,15 @@ after its public API and release process are established.
 
 - Directional shadow maps have twice the linear resolution and smoother
   edges from subtexel filtering.
-- Forward shadow data changes the backend contract to 20 and the shader ABI to
-  29. Rebuild SDK consumers and shader artifacts together.
+- Forward shadow data and host AOV identifiers change the backend contract
+  to 20 and the shader ABI to 30. Rebuild SDK consumers and shader artifacts
+  together.
+
+### Fixed
+
+- usdview picks the correct mesh after live stage edits. The Hydra adapter
+  emits Hydra primitive IDs and converts camera clip depth before rasterization
+  so usdview can reconstruct the hit position from depth.
 
 ## [0.18.0] - 2026-11-29
 

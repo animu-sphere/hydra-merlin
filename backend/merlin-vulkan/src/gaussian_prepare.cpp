@@ -187,6 +187,8 @@ Renderer::Impl::GaussianGpuStageSelection Renderer::Impl::PrepareGaussianGpuPrep
             : 0U;
     value.sorting_mode = sorting_mode;
     value.adaptive_bounds = request.gaussian_adaptive_tile_bounds;
+    value.prim_id = extraction::GaussianPrimId(
+        request.gaussian_prim_ids, selection.record->gaussian);
   }
   void* mapped{};
   Check(vkMapMemory(device_, resources.constants.memory, 0,

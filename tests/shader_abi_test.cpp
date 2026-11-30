@@ -390,6 +390,7 @@ int main(int argc, char** argv) {
         4);
     RequireField(gaussian_prepare_compute, "sorting_mode", 168, 4);
     RequireField(gaussian_prepare_compute, "adaptive_bounds", 172, 4);
+    RequireField(gaussian_prepare_compute, "prim_id", 176, 4);
     RequireContains(gaussian_prepare_compute,
         "\"name\":\"GaussianPreparedRecord\"",
         "Gaussian prepared record is absent from reflection");
@@ -398,6 +399,7 @@ int main(int argc, char** argv) {
     RequireField(gaussian_prepare_compute, "radiance", 32, 12);
     RequireField(gaussian_prepare_compute, "resource_id_low", 48, 4);
     RequireField(gaussian_prepare_compute, "particle_id", 56, 4);
+    RequireField(gaussian_prepare_compute, "prim_id", 60, 4);
     RequireContains(gaussian_prepare_compute,
         "\"name\":\"GaussianPrepareDispatchCounters\"",
         "Gaussian prepare counters are absent from reflection");
@@ -633,7 +635,7 @@ int main(int argc, char** argv) {
     RequireBareFilenames(manifest, "source");
 
     using namespace merlin::vulkan::shader_abi;
-    static_assert(kVersion == 29);
+    static_assert(kVersion == 30);
     static_assert(kArtifactSchemaVersion == 2);
     static_assert(kConventionalBaseColorTexture.set == 0);
     static_assert(kConventionalBaseColorTexture.binding == 0);

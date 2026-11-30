@@ -21,7 +21,7 @@ void StorePreparedRecord(uint index, GaussianPreparedRecord record)
     gaussian_prepared_records.Store4(offset, asuint(float4(record.center_pixels, record.radius_pixels, record.depth)));
     gaussian_prepared_records.Store4(offset + 16u, asuint(float4(record.inverse_conic, record.opacity)));
     gaussian_prepared_records.Store4(offset + 32u, asuint(float4(record.radiance, record.sort_key)));
-    gaussian_prepared_records.Store4(offset + 48u, uint4(record.resource_id_low, record.resource_id_high, record.particle_id, record.padding));
+    gaussian_prepared_records.Store4(offset + 48u, uint4(record.resource_id_low, record.resource_id_high, record.particle_id, record.prim_id));
 }
 
 #include "../../../core/merlin-render-backend/shaders/gaussian-prepare-common.slang"

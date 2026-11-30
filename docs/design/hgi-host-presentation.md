@@ -45,6 +45,14 @@ The bridge transfers only requested AOVs. Color, depth, `primId`, and
 contracts. SDR sRGB is the initial color baseline; unsupported HDR or target
 formats produce a structured rejection and select Tier 0 where possible.
 
+The Hydra adapter converts the host camera's clip depth from `[-1, 1]` to
+`[0, 1]` before rendering. Both transfer paths expose that normalized depth
+for Hdx hit positions and host composition. Hydra `primId` values come from
+the render index, and Mesh `instanceId` values are the Hydra instance index or
+`-1` for an uninstanced mesh. Gaussian `instanceId` continues to identify the
+particle. Logical resource handles and Gaussian sort identity stay independent
+of these host-facing values.
+
 Vulkan Tier 0 AOV buffers require host-visible, host-coherent memory and prefer
 host-cached memory within the resource's compatible memory-type mask. When no
 compatible cached coherent type exists, allocation retains the first compatible

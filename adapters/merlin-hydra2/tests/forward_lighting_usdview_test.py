@@ -1,4 +1,4 @@
-"""Focused Forward fixture, independent of mesh/picking smoke failures."""
+"""Focused Forward lighting, shadow and camera-output checks."""
 
 import itertools
 import json
@@ -171,7 +171,7 @@ def _check_forward_lighting(app_controller):
     _check_forward_output(app_controller, shader, camera_attr, static, root, ext)
     _check_host_light_switches(app_controller, stage, shader, root, ext, _render_phase)
     _check_point_light(app_controller, stage, pixels)
-    _check_directional_shadow(app_controller, stage, pixels)
+    _check_directional_shadow(app_controller, stage, pixels, root)
 
 
 def _check_host_light_switches(app_controller, stage, shader, root, ext, capture):
@@ -286,7 +286,7 @@ def _check_point_light(app_controller, stage, pixels):
     assert sample("disabled", 0, "spot") == baseline
 
 
-def _check_directional_shadow(app_controller, stage, pixels):
+def _check_directional_shadow(app_controller, stage, pixels, root):
     settings = app_controller._dataModel.viewSettings
     stage.GetPrimAtPath("/ForwardPointLight").SetActive(False)
     settings.enableSceneLights = True
@@ -311,11 +311,40 @@ def _check_directional_shadow(app_controller, stage, pixels):
     sun_rotate = UsdGeom.Xformable(sun.GetPrim()).AddRotateYOp()
     sun_rotate.Set(45)
     shadow_enabled = UsdLux.ShadowAPI.Apply(sun.GetPrim()).CreateShadowEnableAttr(False)
+    view = app_controller._stageView
+    evidence = {}
+    depth_by_pose = {}
 
-    def capture(label):
+    def pick(phase, position, expected):
+        camera, aspect = view.resolveCamera()
+        frustum = camera.frustum
+        ndc = (frustum.ComputeViewMatrix() * frustum.ComputeProjectionMatrix()).Transform(position)
+        viewport = (view.computeCameraViewport(aspect) if view._cropImageToCameraViewport
+                    else view.computeWindowViewport())
+        x = viewport[0] + (ndc[0] + 1) * viewport[2] / 2
+        y = viewport[1] + (1 - ndc[1]) * viewport[3] / 2
+        inside, narrowed = view.computePickFrustum(x, y)
+        assert inside, (phase, position)
+        hits = view.pick(narrowed)
+        assert len(hits) == 1, (phase, position, hits)
+        hit = hits[0]
+        assert str(hit.hitPrimPath) == expected and hit.hitInstanceIndex == -1, (
+            phase, position, hit.hitPrimPath, hit.hitInstanceIndex)
+        assert math.isclose(hit.hitPoint[2], position[2], rel_tol=0, abs_tol=1e-4), (
+            phase, position, hit.hitPoint)
+        return {"prim_path": str(hit.hitPrimPath), "instance_id": hit.hitInstanceIndex,
+                "world_z": hit.hitPoint[2]}
+
+    def capture(label, caster_y=0):
         phase = "directional-shadow-" + label
         event = _render_phase(app_controller, phase)
         assert event["draw_count"] == 2 and event["validation_messages"] == 0, phase
+        checksum = event["camera_depth_checksum"]
+        assert checksum and checksum == depth_by_pose.setdefault(caster_y, checksum), phase
+        receiver = pick(phase, Gf.Vec3d(0), "/ForwardProbe")
+        caster_hit = pick(phase, Gf.Vec3d(0.6, caster_y, 0.6), "/ForwardShadowCaster")
+        evidence[phase] = {"camera_depth_checksum": checksum,
+                           "receiver": receiver, "caster": caster_hit}
         return pixels(phase)
 
     unshadowed, lit = capture("off")
@@ -326,10 +355,10 @@ def _check_directional_shadow(app_controller, stage, pixels):
     assert capture("repeat")[0] == shadowed
 
     caster_translate.Set(Gf.Vec3d(0, 0.5, 0))
-    moved, moved_center = capture("caster-moved")
+    moved, moved_center = capture("caster-moved", caster_y=0.5)
     assert moved_center == lit, (lit, moved_center)
     shadow_enabled.Set(False)
-    assert capture("caster-moved-off")[0] != moved, "moved caster lost its shadow"
+    assert capture("caster-moved-off", caster_y=0.5)[0] != moved, "moved caster lost its shadow"
     caster_translate.Set(Gf.Vec3d(0))
     shadow_enabled.Set(True)
     assert capture("caster-restored")[0] == shadowed
@@ -342,6 +371,11 @@ def _check_directional_shadow(app_controller, stage, pixels):
 
     shadow_enabled.Set(False)
     assert capture("restored")[0] == unshadowed
+    assert depth_by_pose[0] != depth_by_pose[0.5], "caster motion left camera depth unchanged"
+    with open(root + "-directional-shadow.json", "w", encoding="utf-8") as stream:
+        json.dump({"schema": "merlin-usdview-directional-shadow/v1",
+                   "phases": evidence}, stream, indent=2)
+        stream.write("\n")
 
 
 def _check_forward_output(app_controller, shader, camera_attr, static, root, ext):

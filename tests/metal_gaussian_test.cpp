@@ -143,6 +143,15 @@ int RunImages(bool gpu) {
                   steady.telemetry.gaussian_upload_bytes == 0,
           "static stream was rebuilt");
     }
+    // Changing only the host primitive ID must invalidate a cached CPU
+    // stream and leave the particle index and camera outputs intact.
+    request.gaussian_prim_ids.emplace(handle.value(), 0U);
+    const auto host = render();
+    const auto center = 32 * host.prim_id.row_pitch_bytes / 4 + 32;
+    Require(host.prim_id.pixels.at(center) == 0 &&
+                host.instance_id.pixels == first.instance_id.pixels &&
+                host.depth.pixels == first.depth.pixels,
+        "host primitive ID did not replace the Gaussian resource ID");
     request.gpu_driven_gaussian.mode = merlin::render::GpuDrivenGaussianMode::Prefer;
     request.gpu_driven_gaussian.raster = merlin::render::GaussianRasterPath::Tiled;
     const auto tiled = render();
@@ -150,9 +159,12 @@ int RunImages(bool gpu) {
                 tiled.telemetry.gaussian_gpu_raster_instance_count == 0 &&
                 tiled.telemetry.gaussian_gpu_fallback_count == 0,
         "tiled prefer did not select compute raster");
+    Require(tiled.prim_id.pixels.at(center) == 0,
+        "tile raster lost the host primitive ID");
     request.gpu_driven_gaussian.mode = merlin::render::GpuDrivenGaussianMode::Require;
     Require(render().telemetry.gaussian_gpu_tile_raster_frame_count == 1,
         "required tiled raster was not selected");
+    request.gaussian_prim_ids.clear();
     request.gpu_driven_gaussian.raster = merlin::render::GaussianRasterPath::SortedStream;
     request.gpu_driven_gaussian.mode = gpu ? merlin::render::GpuDrivenGaussianMode::Require : merlin::render::GpuDrivenGaussianMode::Disabled;
 

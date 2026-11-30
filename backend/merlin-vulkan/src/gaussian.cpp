@@ -66,6 +66,7 @@ std::uint64_t Renderer::Impl::PrepareGaussianCpuReference(const RenderRequest& r
       gaussian_preparation_cache_valid_ &&
       gaussian_preparation_source_.table_identity() ==
           request.snapshot->gaussians.table_identity() &&
+      gaussian_preparation_prim_ids_ == request.gaussian_prim_ids &&
       gaussian_preparation_view_.values == request.snapshot->view.values &&
       gaussian_preparation_projection_.values ==
           request.snapshot->projection.values &&
@@ -75,10 +76,13 @@ std::uint64_t Renderer::Impl::PrepareGaussianCpuReference(const RenderRequest& r
     ++frame_counters_.gaussian_preparation_cache_hits;
   } else {
     const auto gaussian_preparation_start = CpuClock::now();
+    auto prim_ids = request.gaussian_prim_ids;
     prepared_gaussians_ = detail::PrepareGaussianFrame(
-        *request.snapshot, {request.width, request.height});
+        *request.snapshot, {.width = request.width, .height = request.height,
+                               .prim_ids = &prim_ids});
     preparation_ns = ElapsedNanoseconds(gaussian_preparation_start);
     gaussian_preparation_source_ = request.snapshot->gaussians;
+    gaussian_preparation_prim_ids_ = std::move(prim_ids);
     gaussian_preparation_view_ = request.snapshot->view;
     gaussian_preparation_projection_ = request.snapshot->projection;
     gaussian_preparation_width_ = request.width;
@@ -139,7 +143,7 @@ void Renderer::Impl::PrepareGaussianInstances(FrameContext& frame) {
         source.opacity,
         source.radius_pixels,
         source.depth,
-        static_cast<std::uint32_t>(source.resource),
+        source.prim_id,
         source.particle,
     });
   }

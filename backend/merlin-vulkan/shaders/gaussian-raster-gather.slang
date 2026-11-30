@@ -31,21 +31,7 @@ struct GaussianSortElement
     uint value;
 };
 
-// Must match gaussian-prepare.slang; reflection checks both layouts.
-struct GaussianPreparedRecord
-{
-    float2 center_pixels;
-    float radius_pixels;
-    float depth;
-    float3 inverse_conic;
-    float opacity;
-    float3 radiance;
-    float sort_key;
-    uint resource_id_low;
-    uint resource_id_high;
-    uint particle_id;
-    uint padding;
-};
+#include "../../../core/merlin-render-backend/shaders/gaussian-prepared-record.slang"
 
 [[vk::push_constant]]
 ConstantBuffer<GaussianRasterGatherConstants> gaussian_raster_gather_constants;
