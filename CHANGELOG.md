@@ -8,6 +8,8 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-11-30
+
 ### Added
 
 - Vulkan and Metal Forward render shadows from one enabled directional light
@@ -1503,7 +1505,8 @@ after its public API and release process are established.
 Granular pre-release progress is retained in the
 [delivery history](docs/reports/delivery-history.md).
 
-[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.0...main
+[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.1...main
+[0.18.1]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/animu-sphere/hydra-merlin/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/animu-sphere/hydra-merlin/compare/v0.16.8...v0.17.0
 [0.16.8]: https://github.com/animu-sphere/hydra-merlin/compare/v0.16.7...v0.16.8
