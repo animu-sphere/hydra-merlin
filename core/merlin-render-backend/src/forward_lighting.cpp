@@ -6,8 +6,59 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <numeric>
+#include <tuple>
 
 namespace merlin::render {
+
+std::vector<std::size_t> PrepareForwardBlendedDraws(
+    const extraction::FrameSnapshot& snapshot) {
+  if (std::none_of(snapshot.materials.begin(), snapshot.materials.end(),
+          [](const auto& material) { return material.alpha_mode == AlphaMode::Blended; })) {
+    return {};
+  }
+  struct BlendedDraw {
+    float view_z;
+    std::uint64_t instance;
+    std::uint64_t draw;
+    std::size_t index;
+  };
+  std::vector<BlendedDraw> draws;
+  for (std::size_t i = 0; i < snapshot.draws.size(); ++i) {
+    const auto& draw = snapshot.draws[i];
+    if (draw.material_index >= snapshot.materials.size() ||
+        draw.geometry_index >= snapshot.geometries.size() ||
+        draw.instance_index >= snapshot.instances.size() ||
+        snapshot.materials[draw.material_index].alpha_mode != AlphaMode::Blended) {
+      continue;
+    }
+    const auto& instance = snapshot.instances[draw.instance_index];
+    if (!instance.visible) {
+      continue;
+    }
+    const auto& bounds = snapshot.geometries[draw.geometry_index].position_bounds;
+    Vec3 center{};
+    if (bounds) {
+      center = {std::midpoint(bounds->minimum.x, bounds->maximum.x),
+          std::midpoint(bounds->minimum.y, bounds->maximum.y),
+          std::midpoint(bounds->minimum.z, bounds->maximum.z)};
+    }
+    const auto matrix = MultiplyForwardMatrices(snapshot.view, instance.transform);
+    const auto& m = matrix.values;
+    const auto z = m[2] * center.x + m[6] * center.y + m[10] * center.z + m[14];
+    draws.push_back({std::isfinite(z) ? z : 0.0F, instance.instance, draw.draw, i});
+  }
+  std::sort(draws.begin(), draws.end(), [](const auto& a, const auto& b) {
+    return std::tie(a.view_z, a.instance, a.draw, a.index) <
+        std::tie(b.view_z, b.instance, b.draw, b.index);
+  });
+  std::vector<std::size_t> indices;
+  indices.reserve(draws.size());
+  for (const auto& draw : draws) {
+    indices.push_back(draw.index);
+  }
+  return indices;
+}
 
 namespace {
 

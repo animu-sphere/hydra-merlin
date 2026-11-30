@@ -13,6 +13,9 @@ macro(merlin_add_vulkan_shaders)
       "${MERLIN_SHADER_OUTPUT_DIR}/triangle.bindless.vert.spv")
   set(MERLIN_BINDLESS_FRAGMENT_SPV
       "${MERLIN_SHADER_OUTPUT_DIR}/triangle.bindless.frag.spv")
+  set(_blended_fragment "${MERLIN_SHADER_OUTPUT_DIR}/forward-blended.frag.spv")
+  set(_blended_bindless_fragment "${MERLIN_SHADER_OUTPUT_DIR}/forward-blended-bindless.frag.spv")
+  set(_blended_shaders "${_blended_fragment}" "${_blended_bindless_fragment}")
   set(MERLIN_GPU_SCENE_VERTEX_SPV
       "${MERLIN_SHADER_OUTPUT_DIR}/triangle.gpu-scene.vert.spv")
   set(MERLIN_GPU_SCENE_FRAGMENT_SPV
@@ -170,6 +173,12 @@ macro(merlin_add_vulkan_shaders)
     forward_bindless_fragment fragment spirv "${_merlin_slang_spirv_profile}"
     spirv_1_5+spvShaderNonUniformEXT forward-bindless
     "${_merlin_bindless_features}")
+  _merlin_compile_shader("${_blended_fragment}" forward.slang
+    forward_blended_fragment fragment spirv "${_merlin_slang_spirv_profile}"
+    spirv_1_5 forward-blended-conventional "${_merlin_conventional_features}+alpha_blending")
+  _merlin_compile_shader("${_blended_bindless_fragment}" forward-bindless.slang
+    forward_blended_bindless_fragment fragment spirv "${_merlin_slang_spirv_profile}"
+    spirv_1_5+spvShaderNonUniformEXT forward-blended-bindless "${_merlin_bindless_features}+alpha_blending")
   _merlin_compile_shader("${MERLIN_GPU_SCENE_VERTEX_SPV}" forward-gpu-scene.slang
     forward_gpu_scene_vertex vertex spirv "${_merlin_slang_spirv_profile}"
     spirv_1_5+spvShaderNonUniformEXT forward-gpu-scene
@@ -284,6 +293,7 @@ macro(merlin_add_vulkan_shaders)
 
   set(MERLIN_SHADER_MANIFEST "${MERLIN_SHADER_OUTPUT_DIR}/manifest.json")
   set(_merlin_shader_reflections
+    "${_blended_fragment}.reflection.json" "${_blended_bindless_fragment}.reflection.json"
     "${_shadow_vertex}.reflection.json"
     "${_dome_vertex}.reflection.json" "${_dome_fragment}.reflection.json"
     "${_mesh_display_vertex}.reflection.json" "${_mesh_display_fragment}.reflection.json"
@@ -338,7 +348,7 @@ macro(merlin_add_vulkan_shaders)
       "-DMERLIN_ENVIRONMENT_HDR:FILEPATH=${MERLIN_ENVIRONMENT_HDR}"
       -P "${PROJECT_SOURCE_DIR}/cmake/write-shader-manifest.cmake"
     DEPENDS
-      ${_dome_shaders} ${_mesh_display_shaders} "${_shadow_vertex}"
+      ${_dome_shaders} ${_mesh_display_shaders} "${_shadow_vertex}" ${_blended_shaders}
       "${MERLIN_VERTEX_SPV}" "${MERLIN_FRAGMENT_SPV}"
       "${MERLIN_BINDLESS_VERTEX_SPV}" "${MERLIN_BINDLESS_FRAGMENT_SPV}"
       "${MERLIN_GPU_SCENE_VERTEX_SPV}" "${MERLIN_GPU_SCENE_FRAGMENT_SPV}"
@@ -383,7 +393,7 @@ macro(merlin_add_vulkan_shaders)
 
   add_custom_target(merlin-vulkan-shaders
     DEPENDS
-      ${_dome_shaders} ${_mesh_display_shaders} "${_shadow_vertex}"
+      ${_dome_shaders} ${_mesh_display_shaders} "${_shadow_vertex}" ${_blended_shaders}
       "${MERLIN_VERTEX_SPV}"
       "${MERLIN_FRAGMENT_SPV}"
       "${MERLIN_BINDLESS_VERTEX_SPV}"
@@ -419,7 +429,7 @@ macro(merlin_add_vulkan_shaders)
   add_dependencies(merlin-vulkan merlin-vulkan-shaders)
 
   set(_merlin_shader_package_files
-    ${_dome_shaders} ${_mesh_display_shaders} "${_shadow_vertex}"
+    ${_dome_shaders} ${_mesh_display_shaders} "${_shadow_vertex}" ${_blended_shaders}
     "${MERLIN_VERTEX_SPV}"
     "${MERLIN_FRAGMENT_SPV}"
     "${MERLIN_BINDLESS_VERTEX_SPV}"

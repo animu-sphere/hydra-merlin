@@ -118,6 +118,11 @@ void Renderer::Impl::SelectGeneratedMaterials() {
     if (!material.module || !mesh_material_is_drawn_[index]) {
       continue;
     }
+    if (material.alpha_mode == AlphaMode::Blended) {
+      RejectGeneratedMaterial(index, MaterialDiagnosticCategory::TargetFailure,
+          "alpha blending requires the handwritten Forward material path");
+      continue;
+    }
     if (HasMaterialFeature(material.features, MaterialFeature::OpacityTexture)) {
       RejectGeneratedMaterial(index, MaterialDiagnosticCategory::TargetFailure,
           "opacity textures require the handwritten Forward material path");
@@ -820,9 +825,10 @@ bool Renderer::Impl::NeedsOpaqueSceneCapture(const RenderRequest& request) const
   bool transmissive = false;
   bool opaque = false;
   for (std::size_t i = 0; i < draw_records_.size(); ++i) {
-    if (IsTransmissiveDraw(draw_records_[i])) {
+    const auto& draw = draw_records_[i];
+    if (IsTransmissiveDraw(draw)) {
       transmissive = true;
-    } else {
+    } else if (material_records_[draw.material_index].alpha_mode != AlphaMode::Blended) {
       opaque = true;
     }
     if (transmissive && opaque) {
@@ -833,9 +839,11 @@ bool Renderer::Impl::NeedsOpaqueSceneCapture(const RenderRequest& request) const
 }
 
 void Renderer::Impl::RecordForwardMeshes(VkCommandBuffer command, FrameContext& frame,
-    const RenderRequest& request, bool opaque_capture) {
+    const RenderRequest& request, render::ForwardMeshPass pass) {
   const auto& snapshot = *request.snapshot;
   const auto display_mode = request.mesh_display.mode;
+  const bool opaque_capture = pass == render::ForwardMeshPass::RefractionCapture;
+  const bool blended = pass == render::ForwardMeshPass::Blended;
   const auto environment_set = frame.capture_opaque_scene && !opaque_capture
       ? frame.refraction_environment_set
       : frame.specular_environment_set;
@@ -849,12 +857,12 @@ void Renderer::Impl::RecordForwardMeshes(VkCommandBuffer command, FrameContext& 
                     ? gpu_scene_buffers_.draw_slot_indices
                     : nullptr);
   const bool gpu_scene_ready =
-      bindless_texture_table_ && gpu_scene_draw_slots &&
+      !blended && bindless_texture_table_ && gpu_scene_draw_slots &&
       gpu_scene_draw_slots->size() == draw_records_.size();
   const bool draw_mesh_surfaces = render::DrawMeshSurfaces(display_mode);
-  const bool use_surface_materials = display_mode != render::MeshDisplayMode::Geometry &&
-      display_mode != render::MeshDisplayMode::HiddenSurfaceWireframe;
-  if (draw_mesh_surfaces && frame.gpu_driven.selected && !opaque_capture) {
+  const bool use_surface_materials = render::UsesForwardSurfaceMaterials(display_mode);
+  if (draw_mesh_surfaces && frame.gpu_driven.selected &&
+      pass == render::ForwardMeshPass::DepthWriting) {
     const std::array descriptor_sets{
         bindless_descriptor_set_, frame.bindless_material_descriptor_set,
         environment_set};
@@ -890,8 +898,14 @@ void Renderer::Impl::RecordForwardMeshes(VkCommandBuffer command, FrameContext& 
       ++frame_counters_.gpu_driven_indirect_draw_count;
     }
   } else if (draw_mesh_surfaces) {
-    for (std::size_t i = 0; i < draw_records_.size(); ++i) {
+    const auto count = blended ? frame.blended_draws.size() : draw_records_.size();
+    for (std::size_t index = 0; index < count; ++index) {
+      const auto i = blended ? frame.blended_draws[index] : index;
       const auto& draw = draw_records_[i];
+      const auto& material = material_records_[draw.material_index];
+      if (!blended && use_surface_materials && material.alpha_mode == AlphaMode::Blended) {
+        continue;
+      }
       if (opaque_capture) {
         ++frame_counters_.mesh_cpu_draw_visit_count;
         if (IsTransmissiveDraw(draw)) {
@@ -906,10 +920,10 @@ void Renderer::Impl::RecordForwardMeshes(VkCommandBuffer command, FrameContext& 
       vkCmdBindIndexBuffer(command, index_arena_.buffer(slot.indices.block),
           slot.indices.offset, VK_INDEX_TYPE_UINT32);
       const auto& instance = instance_records_[draw.instance_index];
-      const auto& material = material_records_[draw.material_index];
       const auto variant = MakeDrawPipelineVariant(draw, snapshot);
       const auto pipeline_key = variant.variant_key |
-          (opaque_capture ? kOpaqueCapturePipelineFlag : 0U);
+          (opaque_capture ? kOpaqueCapturePipelineFlag : 0U) |
+          (blended ? kBlendedPipelineFlag : 0U);
       const auto* generated_artifact =
           use_surface_materials ? selected_material_artifacts_[draw.material_index]
                                 : nullptr;
@@ -1095,7 +1109,7 @@ void Renderer::Impl::RecordFrame(VkCommandBuffer command, FrameContext& frame,
     capture.clearValueCount = 2;
     vkCmdBeginRenderPass(command, &capture, VK_SUBPASS_CONTENTS_INLINE);
     set_viewport();
-    RecordForwardMeshes(command, frame, request, true);
+    RecordForwardMeshes(command, frame, request, render::ForwardMeshPass::RefractionCapture);
     vkCmdEndRenderPass(command);
   }
   vkCmdBeginRenderPass(command, &pass, VK_SUBPASS_CONTENTS_INLINE);
@@ -1103,7 +1117,7 @@ void Renderer::Impl::RecordFrame(VkCommandBuffer command, FrameContext& frame,
   if (dome && dome->camera_visible) {
     RecordDome(command, frame, *dome);
   }
-  RecordForwardMeshes(command, frame, request, false);
+  RecordForwardMeshes(command, frame, request, render::ForwardMeshPass::DepthWriting);
   RecordMeshDisplay(command, frame, request);
   vkCmdNextSubpass(command, VK_SUBPASS_CONTENTS_INLINE);
   if (frame.timestamp_pool != VK_NULL_HANDLE) {
@@ -1165,6 +1179,18 @@ void Renderer::Impl::RecordFrame(VkCommandBuffer command, FrameContext& frame,
       vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
           frame.timestamp_pool, 3);
     }
+  }
+
+  if (!frame.blended_draws.empty()) {
+    auto blended = pass;
+    blended.renderPass = active_target_->blended_render_pass;
+    blended.framebuffer = active_target_->blended_framebuffer;
+    blended.clearValueCount = 0;
+    blended.pClearValues = nullptr;
+    vkCmdBeginRenderPass(command, &blended, VK_SUBPASS_CONTENTS_INLINE);
+    set_viewport();
+    RecordForwardMeshes(command, frame, request, render::ForwardMeshPass::Blended);
+    vkCmdEndRenderPass(command);
   }
 
   if (active_target_->gaussian_float_color) {

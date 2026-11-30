@@ -18,9 +18,7 @@ ForwardVertexOutput forward_bindless_vertex(ForwardVertexInput input)
     return EvaluateForwardVertex(input, material_constants);
 }
 
-[shader("fragment")]
-ForwardFragmentOutput forward_bindless_fragment(
-    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace)
+float4 EvaluateForwardBindless(ForwardVertexOutput input, bool front_facing)
 {
     // The tables are PARTIALLY_BOUND: an untextured material leaves both
     // indices at 0, and sampler slot 0 is only written once some material
@@ -71,7 +69,21 @@ ForwardFragmentOutput forward_bindless_fragment(
         opacity_sample = ForwardOpacity(bindless_textures[NonUniformResourceIndex(slots.x)].Sample(
             bindless_samplers[NonUniformResourceIndex(slots.y)], input.texture_coordinate).rgb);
     }
-    return MakeForwardFragmentOutput(ShadeForward(input, front_facing,
+    return ShadeForward(input, front_facing,
         material_constants, texture_sample, normal_sample, scalar_factors,
-        emissive_sample, opacity_sample, specular_environment));
+        emissive_sample, opacity_sample, specular_environment);
+}
+
+[shader("fragment")]
+ForwardFragmentOutput forward_bindless_fragment(
+    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace)
+{
+    return MakeForwardFragmentOutput(EvaluateForwardBindless(input, front_facing));
+}
+
+[shader("fragment")]
+float4 forward_blended_bindless_fragment(
+    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace) : SV_Target0
+{
+    return ForwardBlendColor(EvaluateForwardBindless(input, front_facing));
 }

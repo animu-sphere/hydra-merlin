@@ -1714,13 +1714,11 @@ void ParseMaterialXSurface(const HdMaterialNetwork2& network,
     result.materialx_unsupported_inputs.emplace_back("base (weighted base_color is out of range)");
   }
   merlin::Vec4 opacity{1.0F, 1.0F, 1.0F, 1.0F};
-  if (const auto* value = FindParameter(surface, "opacity")) {
-    (void)ReadColor(*value, opacity);
-  }
-  if (!InputConnections(surface, "opacity").empty()) {
+  const auto* opacity_node = ConnectedNode(network, surface, "opacity");
+  if (!InputConnections(surface, "opacity").empty() &&
+      (opacity_node == nullptr || opacity_node->nodeTypeId != TfToken("ND_constant_color3"))) {
     std::string diagnostic;
-    result.opacity.texture = ReadMaterialXImage(network,
-        ConnectedNode(network, surface, "opacity"), "ND_image_color3",
+    result.opacity.texture = ReadMaterialXImage(network, opacity_node, "ND_image_color3",
         result.opacity.sampler, diagnostic);
     if (result.opacity.texture) {
       result.material.alpha_mode = merlin::AlphaMode::Masked;
@@ -1728,8 +1726,11 @@ void ParseMaterialXSurface(const HdMaterialNetwork2& network,
     } else {
       result.materialx_unsupported_inputs.emplace_back("opacity (" + diagnostic + ")");
     }
-  } else if (opacity.x != opacity.y || opacity.x != opacity.z) {
-    result.materialx_unsupported_inputs.emplace_back("opacity");
+  } else if (!ReadMaterialXConstant(network, surface, "opacity", "ND_constant_color3",
+                 opacity, ReadColor) ||
+      !std::isfinite(opacity.x) || opacity.x < 0.0F || opacity.x > 1.0F ||
+      opacity.x != opacity.y || opacity.x != opacity.z) {
+    result.materialx_unsupported_inputs.emplace_back("opacity (expected grayscale in [0, 1])");
   } else if (opacity.x < 1.0F) {
     parameters.base_color.w = opacity.x;
     result.material.alpha_mode = merlin::AlphaMode::Blended;

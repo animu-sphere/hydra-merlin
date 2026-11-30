@@ -78,6 +78,12 @@ struct ForwardFramePolicy {
   Vec4 surface_policy{1.0F, 0.0F, 0.0F, 0.0F};
 };
 
+enum class ForwardMeshPass { DepthWriting, RefractionCapture, Blended };
+
+// Snapshot draw indices in back-to-front view-space order for source-over.
+[[nodiscard]] std::vector<std::size_t> PrepareForwardBlendedDraws(
+    const extraction::FrameSnapshot& snapshot);
+
 [[nodiscard]] inline bool IsForwardTransmissiveMaterial(
     const extraction::MaterialRecord& material, bool has_texcoords) noexcept {
   return material.parameters.transmission_weight > 0.0F &&

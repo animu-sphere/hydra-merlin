@@ -32,9 +32,7 @@ ForwardVertexOutput forward_vertex(ForwardVertexInput input)
     return EvaluateForwardVertex(input, material_constants);
 }
 
-[shader("fragment")]
-ForwardFragmentOutput forward_fragment(
-    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace)
+float4 EvaluateForward(ForwardVertexOutput input, bool front_facing)
 {
     float4 texture_sample = float4(1.0f, 1.0f, 1.0f, 1.0f);
     if (HasBaseColorTexture())
@@ -57,7 +55,21 @@ ForwardFragmentOutput forward_fragment(
     float opacity_sample = 1.0f;
     if ((draw_constants.feature_mask & kOpacityTextureFlag) != 0u)
         opacity_sample = ForwardOpacity(opacity_texture.Sample(input.texture_coordinate).rgb);
-    return MakeForwardFragmentOutput(ShadeForward(input, front_facing,
+    return ShadeForward(input, front_facing,
         material_constants, texture_sample, normal_sample, scalar_factors,
-        emissive_sample, opacity_sample, specular_environment));
+        emissive_sample, opacity_sample, specular_environment);
+}
+
+[shader("fragment")]
+ForwardFragmentOutput forward_fragment(
+    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace)
+{
+    return MakeForwardFragmentOutput(EvaluateForward(input, front_facing));
+}
+
+[shader("fragment")]
+float4 forward_blended_fragment(
+    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace) : SV_Target0
+{
+    return ForwardBlendColor(EvaluateForward(input, front_facing));
 }

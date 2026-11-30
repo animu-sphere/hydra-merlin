@@ -570,6 +570,7 @@ VkPipeline Renderer::Impl::CreatePipeline(
   ++frame_counters_.pipeline_creation_count;
   const bool mesh_display = display_mode != render::MeshDisplayMode::Smooth;
   const bool points = display_mode == render::MeshDisplayMode::Points;
+  const bool blended = (variant_key & kBlendedPipelineFlag) != 0U;
   const bool gpu_scene_pipeline =
       generated_artifact == nullptr &&
       (variant_key & kGpuScenePipelineFlag) != 0U;
@@ -607,6 +608,9 @@ VkPipeline Renderer::Impl::CreatePipeline(
       : mesh_display ? shaders.fragment.parent_path() / "mesh-display.frag.spv"
       : generated_artifact != nullptr
           ? generated_artifact->fragment
+      : blended ? (bindless_texture_table_
+              ? shaders.bindless_fragment.parent_path() / "forward-blended-bindless.frag.spv"
+              : shaders.fragment.parent_path() / "forward-blended.frag.spv")
           : (gpu_driven_pipeline
                     ? gpu_driven_fragment
                 : gpu_scene_pipeline
@@ -693,8 +697,8 @@ VkPipeline Renderer::Impl::CreatePipeline(
   VkPipelineDepthStencilStateCreateInfo depth{
       VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
   depth.depthTestEnable = dome_pipeline ? VK_FALSE : VK_TRUE;
-  depth.depthWriteEnable = dome_pipeline ? VK_FALSE : VK_TRUE;
-  depth.depthCompareOp = mesh_display ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_LESS;
+  depth.depthWriteEnable = !dome_pipeline && !blended;
+  depth.depthCompareOp = mesh_display || blended ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_LESS;
   VkPipelineColorBlendAttachmentState blend_attachment{};
   blend_attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT |
                                     VK_COLOR_COMPONENT_G_BIT |
@@ -702,10 +706,19 @@ VkPipeline Renderer::Impl::CreatePipeline(
                                     VK_COLOR_COMPONENT_A_BIT;
   std::array<VkPipelineColorBlendAttachmentState, 3> blend_attachments{
       blend_attachment, blend_attachment, blend_attachment};
+  if (blended) {
+    auto& color = blend_attachments.front();
+    color.blendEnable = VK_TRUE;
+    color.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    color.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    color.colorBlendOp = VK_BLEND_OP_ADD;
+    color.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    color.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    color.alphaBlendOp = VK_BLEND_OP_ADD;
+  }
   VkPipelineColorBlendStateCreateInfo blend{
       VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-  blend.attachmentCount =
-      static_cast<std::uint32_t>(blend_attachments.size());
+  blend.attachmentCount = blended ? 1U : static_cast<std::uint32_t>(blend_attachments.size());
   blend.pAttachments = blend_attachments.data();
   const std::array<VkDynamicState, 3> dynamic_states{
       VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS};
@@ -733,7 +746,7 @@ VkPipeline Renderer::Impl::CreatePipeline(
                                    generated_artifact->module_key)
                              : active_target_->pipeline_layout;
   pipeline_info.renderPass = opaque_capture ? active_target_->opaque_scene.render_pass
-                                            : active_target_->render_pass;
+      : blended ? active_target_->blended_render_pass : active_target_->render_pass;
   VkPipeline pipeline{};
   Check(vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1,
             &pipeline_info, nullptr, &pipeline),

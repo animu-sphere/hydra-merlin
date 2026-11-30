@@ -20,6 +20,89 @@ const auto& ForwardCounters(const auto& frame) {
 }
 
 template <typename Render>
+void VerifyForwardGaussianComposition(Render render) {
+  RenderWorld world;
+  extraction::SceneExtractor extractor;
+  CameraDescriptor camera;
+  camera.projection.values[10] = -1.0F;
+  extractor.SetActiveCamera(world.CreateCamera(camera));
+  MeshDescriptor quad;
+  quad.positions = {{-0.8F, -0.8F, 0}, {0.8F, -0.8F, 0},
+      {0.8F, 0.8F, 0}, {-0.8F, 0.8F, 0}};
+  quad.indices = {0, 1, 2, 0, 2, 3};
+  quad.double_sided = true;
+  InstanceDescriptor mesh;
+  mesh.mesh = world.CreateMesh(quad);
+  MaterialDescriptor unlit;
+  unlit.features = MaterialFeature::None;
+  unlit.parameters.base_color = {0, 0, 1, 1};
+  mesh.material = world.CreateMaterial(unlit);
+  mesh.transform.values[0] = 0.5F;
+  mesh.transform.values[12] = 0.5F;
+  mesh.transform.values[14] = -0.25F;
+  world.CreateInstance(mesh);
+  const auto frame = [&] {
+    extractor.Apply(world, world.Commit());
+    return render(extractor.snapshot());
+  };
+  const auto baseline = frame();
+  mesh.transform = {};
+  unlit.alpha_mode = AlphaMode::Blended;
+  // Author the near layer first to exercise sorting independently of creation order.
+  unlit.parameters.base_color = {0, 1, 0, 0.5F};
+  mesh.material = world.CreateMaterial(unlit);
+  mesh.transform.values[14] = -0.45F;
+  const auto near = world.CreateInstance(mesh);
+  unlit.parameters.base_color = {1, 0, 0, 0.5F};
+  mesh.material = world.CreateMaterial(unlit);
+  mesh.transform.values[14] = -0.65F;
+  const auto far = world.CreateInstance(mesh);
+  const auto covered = [](const auto& result, int x, int channel) {
+    return int(result.color.pixels[32 * result.color.row_pitch_bytes + 4 * x + channel]);
+  };
+  const auto check = [&](const auto& result, const auto& background, int red, int green) {
+    if (std::abs(covered(result, 24, 0) - red) > 1 ||
+        std::abs(covered(result, 24, 1) - green) > 1 ||
+        std::abs(covered(result, 24, 2) - covered(background, 24, 2) * 0.25) > 1 ||
+        std::abs(covered(result, 24, 3) - (255 * 0.75 + covered(background, 24, 3) * 0.25)) > 1 ||
+        covered(result, 48, 0) != 0 || covered(result, 48, 1) != 0 ||
+        covered(result, 48, 2) != 255 ||
+        result.depth.pixels != background.depth.pixels ||
+        result.prim_id.pixels != background.prim_id.pixels ||
+        result.instance_id.pixels != background.instance_id.pixels) {
+      throw std::runtime_error("blended Mesh order, depth rejection or underlying AOVs changed");
+    }
+  };
+  check(frame(), baseline, 64, 128);
+  mesh.transform.values[14] = -0.35F;
+  world.UpdateInstance(far, mesh, ChangeAspect::Transform);
+  check(frame(), baseline, 128, 64);
+  mesh.transform.values[14] = -0.45F;
+  world.UpdateInstance(far, mesh, ChangeAspect::Transform);
+  check(frame(), baseline, 128, 64);
+  mesh.transform.values[14] = -0.65F;
+  world.UpdateInstance(far, mesh, ChangeAspect::Transform);
+
+  GaussianDescriptor splat;
+  splat.positions = {{-0.25F, 0, -0.3F}};
+  splat.covariances = {{0.01F, 0, 0, 0.01F, 0, 0.0001F}};
+  splat.opacities = {0.8F};
+  constexpr float sh = 0.2820947918F;
+  splat.spherical_harmonics_coefficients = {{-0.5F / sh, -0.5F / sh, 0.5F / sh}};
+  const auto gaussian = world.CreateGaussian(splat);
+  const auto blended = frame();
+  world.Remove(near);
+  world.Remove(far);
+  const auto gaussian_only = frame();
+  const auto pixel = 32 * gaussian_only.prim_id.row_pitch_bytes / 4 + 24;
+  if (covered(gaussian_only, 24, 2) < 180 ||
+      gaussian_only.prim_id.pixels[pixel] != static_cast<std::uint32_t>(gaussian.value())) {
+    throw std::runtime_error("Gaussian did not contribute in front of the blended Mesh");
+  }
+  check(blended, gaussian_only, 64, 128);
+}
+
+template <typename Render>
 void VerifyForwardDirectionalShadows(Render render, bool ndc_y_up) {
   RenderWorld world;
   extraction::SceneExtractor extractor;

@@ -169,6 +169,8 @@ public:
     VkImageView instance_id_view{};
     VkRenderPass render_pass{};
     VkFramebuffer framebuffer{};
+    VkRenderPass blended_render_pass{};
+    VkFramebuffer blended_framebuffer{};
     OpaqueSceneTarget opaque_scene;
     ShadowTarget shadow;
     VkPipelineLayout pipeline_layout{};
@@ -224,6 +226,8 @@ public:
     extraction::PersistentTable<extraction::MaterialRecord> materials;
     FrontFaceWinding front_face{};
     std::uint64_t instance_orientation_revision{};
+    bool exclude_blended{};
+    std::uint32_t candidate_count{};
   };
 
   struct GpuDrivenFrameResources {
@@ -443,6 +447,7 @@ public:
     std::array<VkImageView, 4> refraction_environment_views{};
     std::uint64_t refraction_environment_generation{};
     bool capture_opaque_scene{};
+    std::vector<std::size_t> blended_draws;
     std::uint32_t descriptor_capacity{};
     std::vector<VkDescriptorSet> material_descriptor_sets;
     VkDescriptorSet bindless_material_descriptor_set{};
@@ -959,6 +964,7 @@ public:
 
   void CreateRenderPass();
   bool EnsureOpaqueSceneTarget(RenderTarget& target);
+  void EnsureBlendedRenderPass(RenderTarget& target);
   void DestroyOpaqueSceneTarget(OpaqueSceneTarget& target) noexcept;
   bool EnsureShadowTarget(RenderTarget& target);
   void DestroyShadowTarget(ShadowTarget& shadow) noexcept;
@@ -985,7 +991,7 @@ public:
   bool NeedsOpaqueSceneCapture(const RenderRequest& request) const;
   bool IsTransmissiveDraw(const extraction::DrawRecord& draw) const;
   void RecordForwardMeshes(VkCommandBuffer command, FrameContext& frame,
-      const RenderRequest& request, bool opaque_capture);
+      const RenderRequest& request, render::ForwardMeshPass pass);
 
   VkPipeline EnsurePipeline(const ShaderPaths& shaders,
       std::uint32_t variant_key);

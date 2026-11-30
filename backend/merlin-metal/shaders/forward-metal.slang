@@ -47,6 +47,13 @@ float4 merlin_fragment_opaque_argument_buffer(
     return EvaluateMetalArgumentBuffer(input, front_facing, true);
 }
 
+[shader("fragment")]
+float4 merlin_fragment_blended_argument_buffer(
+    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace) : SV_Target0
+{
+    return ForwardBlendColor(EvaluateMetalArgumentBuffer(input, front_facing, false));
+}
+
 [ForceInline]
 float4 EvaluateMetalConventional(ForwardVertexOutput input, bool front_facing, bool opaque_capture)
 {
@@ -83,4 +90,11 @@ float4 merlin_fragment_opaque_conventional(
     ForwardVertexOutput input, bool front_facing : SV_IsFrontFace) : SV_Target0
 {
     return EvaluateMetalConventional(input, front_facing, true);
+}
+
+[shader("fragment")]
+float4 merlin_fragment_blended_conventional(
+    ForwardVertexOutput input, bool front_facing : SV_IsFrontFace) : SV_Target0
+{
+    return ForwardBlendColor(EvaluateMetalConventional(input, front_facing, false));
 }

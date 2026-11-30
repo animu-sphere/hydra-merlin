@@ -58,6 +58,8 @@ for stem, entry, stage in [
     ("forward.argument-buffer", "merlin_fragment_argument_buffer", "fragment"),
     ("forward.opaque-conventional", "merlin_fragment_opaque_conventional", "fragment"),
     ("forward.opaque-argument-buffer", "merlin_fragment_opaque_argument_buffer", "fragment"),
+    ("forward.blended-conventional", "merlin_fragment_blended_conventional", "fragment"),
+    ("forward.blended-argument-buffer", "merlin_fragment_blended_argument_buffer", "fragment"),
     ("forward.gpu-scene-vertex", "merlin_vertex_gpu_scene", "vertex"),
     ("forward.gpu-scene-fragment", "merlin_fragment_gpu_scene", "fragment"),
     ("forward.opaque-gpu-scene", "merlin_fragment_opaque_gpu_scene", "fragment"),
@@ -65,6 +67,7 @@ for stem, entry, stage in [
     data, source = load(stem, entry, stage)
     scene = "gpu-scene" in stem
     opaque = ".opaque-" in stem
+    blended = ".blended-" in stem
     constants(parameter(data, source, "gpu_scene_constants" if scene else "draw_constants",
                         "constantBuffer", 1), 80 if scene else 144,
               scene_fields if scene else draw_fields)
@@ -79,10 +82,13 @@ for stem, entry, stage in [
         assert re.search(r"depth2d<float, access::\w+> forward_shadow_depth_\d+", source)
         assert not re.search(r"(?m)^float ForwardShadowVisibility_\d+\(", source)
         result = data["entryPoints"][0]["result"]
-        if opaque:
+        if opaque or blended:
             assert result["binding"]["index"] == 0
             assert result["type"]["elementCount"] == 4
             assert result["type"]["elementType"]["scalarType"] == "float32"
+        if blended:
+            assert not re.search(r"(?m)^float4 ForwardBlendColor_\d+\(", source)
+        if opaque:
             assert "opaque_scene_color_" not in source and "opaque_scene_depth_" not in source
         else:
             # These fragment AIR files link into the same metallib.
@@ -91,10 +97,11 @@ for stem, entry, stage in [
             parameter(data, source, "opaque_scene_color", "shaderResource", 9, "texture")
             parameter(data, source, "opaque_scene_depth", "shaderResource", 10, "texture")
             assert re.search(r"depth2d<float, access::\w+> opaque_scene_depth_\d+", source)
-            outputs = result["type"]["fields"]
-            assert [f["binding"]["index"] for f in outputs] == [0, 1, 2]
-            assert outputs[0]["type"]["elementType"]["scalarType"] == "float32"
-            assert [f["type"]["scalarType"] for f in outputs[1:]] == ["uint32", "uint32"]
+            if not blended:
+                outputs = result["type"]["fields"]
+                assert [f["binding"]["index"] for f in outputs] == [0, 1, 2]
+                assert outputs[0]["type"]["elementType"]["scalarType"] == "float32"
+                assert [f["type"]["scalarType"] for f in outputs[1:]] == ["uint32", "uint32"]
     if scene:
         for name, slot, size in [("gpu_geometries", 4, 64), ("gpu_instances", 5, 128),
                                  ("gpu_materials", 6, 160), ("gpu_draws", 7, 32)]:

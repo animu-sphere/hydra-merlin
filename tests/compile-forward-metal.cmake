@@ -12,6 +12,8 @@ set(_entries
   "forward-metal.slang|merlin_fragment_argument_buffer|fragment|forward.argument-buffer"
   "forward-metal.slang|merlin_fragment_opaque_conventional|fragment|forward.opaque-conventional"
   "forward-metal.slang|merlin_fragment_opaque_argument_buffer|fragment|forward.opaque-argument-buffer"
+  "forward-metal.slang|merlin_fragment_blended_conventional|fragment|forward.blended-conventional"
+  "forward-metal.slang|merlin_fragment_blended_argument_buffer|fragment|forward.blended-argument-buffer"
   "forward-gpu-scene-metal.slang|merlin_vertex_gpu_scene|vertex|forward.gpu-scene-vertex"
   "forward-gpu-scene-metal.slang|merlin_fragment_gpu_scene|fragment|forward.gpu-scene-fragment"
   "forward-gpu-scene-metal.slang|merlin_fragment_opaque_gpu_scene|fragment|forward.opaque-gpu-scene"

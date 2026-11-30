@@ -39,6 +39,8 @@ macro(merlin_add_metal_shaders)
     "forward-metal.slang|merlin_fragment_argument_buffer|fragment|forward.argument-buffer|forward-argument-buffer|native_metal_binding"
     "forward-metal.slang|merlin_fragment_opaque_conventional|fragment|forward.opaque-conventional|forward-opaque-conventional|scene_refraction"
     "forward-metal.slang|merlin_fragment_opaque_argument_buffer|fragment|forward.opaque-argument-buffer|forward-opaque-argument-buffer|scene_refraction"
+    "forward-metal.slang|merlin_fragment_blended_conventional|fragment|forward.blended-conventional|forward-blended-conventional|alpha_blending+scene_refraction"
+    "forward-metal.slang|merlin_fragment_blended_argument_buffer|fragment|forward.blended-argument-buffer|forward-blended-argument-buffer|alpha_blending+scene_refraction"
     "forward-gpu-scene-metal.slang|merlin_vertex_gpu_scene|vertex|forward.gpu-scene-vertex|forward-gpu-scene|gpu_scene"
     "forward-gpu-scene-metal.slang|merlin_fragment_gpu_scene|fragment|forward.gpu-scene-fragment|forward-gpu-scene|gpu_scene"
     "forward-gpu-scene-metal.slang|merlin_fragment_opaque_gpu_scene|fragment|forward.opaque-gpu-scene|forward-opaque-gpu-scene|gpu_scene+scene_refraction"

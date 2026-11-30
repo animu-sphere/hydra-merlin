@@ -1,5 +1,7 @@
 #include "renderer_impl.hpp"
 
+#include <merlin/render/surface_geometry.hpp>
+
 namespace merlin::vulkan {
 
 void Renderer::Impl::CreateGpuSceneBuffers(
@@ -299,7 +301,7 @@ void Renderer::Impl::PrepareGpuDrivenIndexed(FrameContext& frame,
     batch.candidate_upload_pending = false;
   }
   if (request.gpu_driven_indexed.mode == GpuDrivenIndexedMode::Disabled ||
-      draw_records_.size() == 0) {
+      draw_records_.size() == frame.blended_draws.size()) {
     return;
   }
   const auto unavailable = [&](std::string detail) {
@@ -346,6 +348,7 @@ void Renderer::Impl::PrepareGpuDrivenIndexed(FrameContext& frame,
     return;
   }
 
+  const bool exclude_blended = render::UsesForwardSurfaceMaterials(request.mesh_display.mode);
   const auto& cached = resources.batch_snapshot;
   if (cached && cached->source_id == snapshot.source_id &&
       cached->draws.table_identity() == snapshot.draws.table_identity() &&
@@ -356,6 +359,7 @@ void Renderer::Impl::PrepareGpuDrivenIndexed(FrameContext& frame,
       cached->front_face == snapshot.front_face &&
       cached->instance_orientation_revision ==
           snapshot.instance_orientation_revision &&
+      cached->exclude_blended == exclude_blended &&
       resources.batch_draw_slots == draw_slots &&
       resources.geometry_generation == geometry_residency_generation_) {
     const auto compute_pipeline =
@@ -363,9 +367,8 @@ void Renderer::Impl::PrepareGpuDrivenIndexed(FrameContext& frame,
     for (auto& batch : resources.batches) {
       batch.compute_pipeline = compute_pipeline;
     }
-    frame_counters_.gpu_driven_candidate_draw_count = draw_slots->size();
-    resources.candidate_count =
-        static_cast<std::uint32_t>(draw_slots->size());
+    frame_counters_.gpu_driven_candidate_draw_count = cached->candidate_count;
+    resources.candidate_count = cached->candidate_count;
     resources.selected = true;
     return;
   }
@@ -388,9 +391,14 @@ void Renderer::Impl::PrepareGpuDrivenIndexed(FrameContext& frame,
   };
   std::vector<BatchSelection> selections;
   selections.reserve(draw_records_.size());
+  std::uint32_t candidate_count{};
   for (std::size_t i = 0; i < draw_records_.size(); ++i) {
     ++frame_counters_.mesh_cpu_draw_visit_count;
     const auto& draw = draw_records_[i];
+    if (exclude_blended &&
+        material_records_[draw.material_index].alpha_mode == AlphaMode::Blended) {
+      continue;
+    }
     const auto& geometry = geometry_records_[draw.geometry_index];
     const auto& slot = geometry_slots_.at(geometry.mesh);
     const auto variant = MakeDrawPipelineVariant(draw, snapshot);
@@ -404,6 +412,10 @@ void Renderer::Impl::PrepareGpuDrivenIndexed(FrameContext& frame,
           variant.variant_key, 0, 0, 0, {}});
     }
     selections.back().draw_slots.push_back((*draw_slots)[i]);
+    ++candidate_count;
+  }
+  if (candidate_count == 0) {
+    return;
   }
   const auto oversized_batch =
       std::any_of(selections.begin(), selections.end(),
@@ -542,13 +554,12 @@ void Renderer::Impl::PrepareGpuDrivenIndexed(FrameContext& frame,
         candidate_upload_bytes;
     frame_counters_.upload_bytes += candidate_upload_bytes;
   }
-  frame_counters_.gpu_driven_candidate_draw_count = draw_slots->size();
-  resources.candidate_count =
-      static_cast<std::uint32_t>(draw_slots->size());
+  frame_counters_.gpu_driven_candidate_draw_count = candidate_count;
+  resources.candidate_count = candidate_count;
   resources.pending_batch_snapshot = std::make_shared<GpuDrivenBatchSource>(
       snapshot.source_id, snapshot.draws, snapshot.geometries,
       snapshot.materials, snapshot.front_face,
-      snapshot.instance_orientation_revision);
+      snapshot.instance_orientation_revision, exclude_blended, candidate_count);
   resources.pending_batch_draw_slots = draw_slots;
   resources.geometry_generation = geometry_residency_generation_;
   resources.selected = true;

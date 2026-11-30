@@ -699,6 +699,15 @@ float4 ShadeForwardSurface(
     return shaded;
 }
 
+[ForceInline]
+float4 ForwardBlendColor(float4 shaded)
+{
+    shaded.a = saturate(shaded.a);
+    if (shaded.a == 0.0f)
+        discard;
+    return shaded;
+}
+
 #if defined(MERLIN_FORWARD_SCENE_SET) || defined(MERLIN_METAL_OPAQUE_SCENE)
 // Metal links separately compiled Forward entries into one library. Inline
 // the shared ray helpers so the entries do not export duplicate symbols.

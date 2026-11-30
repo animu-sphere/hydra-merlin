@@ -144,8 +144,11 @@ rasterize the whole sorted stream and the raster dispatch exits. Resolve
 fails the frame if that choice disagrees with the binning counts, and
 counts overflow fallbacks. Reference parity is a tolerance, not bit equality.
 Vulkan CPU/GPU sorted-stream and compute tiles accumulate color in an RGBA32F
-working attachment and convert once to the public RGBA8 image. Fragment ellipse
-evaluation subtracts the flat prepared center from `SV_Position.xy`, matching
+working attachment and convert once to the public RGBA8 image. The
+[Forward transparency contract](forward-lighting.md#forward-transparency-and-gaussian-composition)
+places blended Mesh draws after either Gaussian raster path and before that
+conversion. Fragment ellipse evaluation subtracts the flat prepared center
+from `SV_Position.xy`, matching
 compute's pixel-center evaluation instead of interpolating offsets from
 subpixel-snapped quad corners. The old per-splat UNorm blend could stop changing
 at low opacity and differed from float tile composition by more than the

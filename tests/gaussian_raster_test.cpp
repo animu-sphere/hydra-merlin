@@ -1,4 +1,5 @@
 #include "gaussian_adaptive_fixture.hpp"
+#include "forward_output_fixture.hpp"
 
 // Exercises the Vulkan Gaussian path end to end: GPU projection/culling
 // dispatch, the verified GPU radix sort, sorted-stream indirect raster and its
@@ -1146,6 +1147,33 @@ int main(int argc, char** argv) {
     extractor.Apply(world, world.Commit());
     request.snapshot = extractor.snapshot();
 
+    enum class Raster { Cpu, Sorted, Tiled };
+    for (const auto raster : {Raster::Cpu, Raster::Sorted, Raster::Tiled}) {
+      merlin::tests::VerifyForwardGaussianComposition([&](auto snapshot) {
+        merlin::vulkan::RenderRequest mixed;
+        mixed.snapshot = std::move(snapshot);
+        mixed.width = mixed.height = 64;
+        mixed.shaders = shaders;
+        mixed.clear_color = {0, 0, 0, 0};
+        mixed.products = request.products;
+        const bool gpu = raster != Raster::Cpu && !mixed.snapshot->gaussians.empty();
+        if (gpu) {
+          mixed.gpu_driven_gaussian_preparation = merlin::vulkan::GpuDrivenGaussianPreparationMode::Require;
+          mixed.gpu_driven_gaussian_sort = merlin::vulkan::GpuDrivenGaussianSortMode::Require;
+          mixed.gpu_driven_gaussian_raster = merlin::vulkan::GpuDrivenGaussianRasterMode::Require;
+        }
+        if (gpu && raster == Raster::Tiled) {
+          mixed.gpu_driven_gaussian_tiles = merlin::vulkan::GpuDrivenGaussianTileMode::Require;
+          mixed.gpu_driven_gaussian_tile_raster = merlin::vulkan::GpuDrivenGaussianTileRasterMode::Require;
+        }
+        auto image = renderer->Resolve(renderer->Submit(mixed));
+        Require(!gpu || (raster == Raster::Tiled
+                    ? image.counters.gaussian_gpu_tile_raster_frame_count == 1
+                    : image.counters.gaussian_gpu_raster_indirect_draw_count == 2),
+            "Gaussian transparency fixture did not select the requested raster path");
+        return image;
+      });
+    }
     Require(renderer->statistics().validation_messages == 0,
         "Gaussian rasterization produced Vulkan validation diagnostics");
   } catch (const std::exception& error) {

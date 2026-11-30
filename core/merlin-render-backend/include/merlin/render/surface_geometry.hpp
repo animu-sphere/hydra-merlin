@@ -49,10 +49,14 @@ enum class NdcYDirection { Down,
   return mode != MeshDisplayMode::Wireframe && mode != MeshDisplayMode::Points;
 }
 
+[[nodiscard]] inline bool UsesForwardSurfaceMaterials(MeshDisplayMode mode) noexcept {
+  return DrawMeshSurfaces(mode) && mode != MeshDisplayMode::Geometry &&
+      mode != MeshDisplayMode::HiddenSurfaceWireframe;
+}
+
 [[nodiscard]] inline bool UsesForwardSurfaceLighting(
     MeshDisplayMode mode, DebugView debug_view) noexcept {
-  return DrawMeshSurfaces(mode) && mode != MeshDisplayMode::Geometry &&
-      mode != MeshDisplayMode::HiddenSurfaceWireframe && debug_view == DebugView::None;
+  return UsesForwardSurfaceMaterials(mode) && debug_view == DebugView::None;
 }
 
 [[nodiscard]] inline bool OffsetMeshSurfaces(MeshDisplayMode mode) noexcept {

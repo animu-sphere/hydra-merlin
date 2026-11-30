@@ -280,8 +280,10 @@ MaterialIR + generated/built-in material module -> renderer pass module
 - Graph topology identifies a reusable module, compiler/target policy identifies
   an artifact, values remain material instance state, and texture assignment
   remains resource binding state.
-- Missing/stale texture or sampler bindings and unsupported alpha blending
-  produce structured extraction fallbacks rather than silent corruption.
+- Missing or stale texture and sampler bindings produce structured extraction
+  fallbacks. Forward uses the shared
+  [transparency contract](forward-lighting.md#forward-transparency-and-gaussian-composition)
+  for alpha-blended meshes and Gaussian splats.
 
 The generated-material contract is documented in the
 [MaterialXGenSlang material boundary](materialxgenslang-boundary.md).

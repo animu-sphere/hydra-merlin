@@ -242,8 +242,52 @@ use their existing surface alpha and report `surface.opacity-map.disabled`.
 Native callers can bind `MaterialDescriptor::opacity_texture` with
 `MaterialFeature::OpacityTexture` and `AlphaMode::Masked`. The handwritten
 Forward path uses the material's existing `alpha_cutoff` parameter. A
-cutoff-only edit reuses the pipeline. Fractional alpha blending requires a
-separate compositing policy.
+cutoff-only edit reuses the pipeline.
+
+## Forward transparency and Gaussian composition
+
+Vulkan and Metal execute these Forward passes in order.
+
+1. When a transmissive draw and an eligible background draw are present, capture
+   non-transmissive opaque and alpha-masked Mesh radiance and depth for refraction.
+2. Draw the clear color or camera-visible dome, then the depth-writing Mesh
+   surfaces and mesh display geometry. Opaque and masked transmissive surfaces
+   write the depth and IDs of the visible interface.
+3. Composite Gaussian splats against that Mesh depth. The nearest contributing
+   splat supplies both picking IDs. The Depth AOV retains Mesh depth in both
+   sorted and tiled execution.
+4. Composite alpha-blended Mesh draws over the result in back-to-front order.
+   These draws test against the depth from step 2 with less-or-equal comparison
+   and write only color. Depth, primId and instanceId continue to describe the
+   underlying Mesh or Gaussian result. Publish the final Color AOV after this pass.
+
+The sort key is the view-space Z of the transformed local position-bounds
+center, ascending for a camera looking down −Z. Use the local origin if bounds
+are unavailable, and the stable instance identity to break depth ties. This
+sort operates per draw. Intersecting draws, triangles within a draw and Gaussian
+samples at different depths are composited using the fixed pass order. In
+particular, a blended Mesh can cover a Gaussian that is closer to the camera.
+
+Blended Mesh draws use straight source color with source-over blending. Alpha
+is the clamped product of the authored base alpha and any enabled vertex,
+base-color texture and opacity texture contributions. The pass blends the
+shaded RGB after the existing Forward output transform. When Gaussian
+composition uses a float working attachment, blended Mesh draws also use
+that attachment before conversion to RGBA8. The mesh display modes that
+override surface materials use their depth-writing diagnostic surfaces.
+
+Blending is selected per material. Hydra uses it for constant
+`UsdPreviewSurface` opacity below 1 with zero opacity threshold and for
+grayscale Standard Surface opacity below 1 from an inline value or a
+`constant` color3 node. Direct Standard Surface UV0 opacity images retain the
+alpha-mask profile.
+
+Coverage and transmission remain independent. A blended transmissive draw
+shades using the same opaque capture or dome fallback as a depth-writing
+transmissive draw, then applies its fractional coverage in step 4. Neither
+Gaussian samples nor blended Mesh draws populate the refraction snapshot.
+Blended draws use ordered CPU indexed submission. Generated materials on
+these draws use the handwritten Forward fallback.
 
 ## Dielectric transmission
 
@@ -258,13 +302,14 @@ The visible interface bends the camera ray from air into the dielectric using
 `specular_IOR` and the shading normal. The transmitted radiance uses the
 scene-linear tint, the complement of the dielectric Schlick reflection, and
 the dielectric fraction `1 - metalness`. It enters RGB before exposure and
-tone mapping. The rasterized interface supplies coverage, depth and picking
-IDs, including at full transmission.
+tone mapping. A depth-writing interface supplies depth and picking IDs at any
+transmission weight. Blended interfaces use the
+[color-only coverage policy](#forward-transparency-and-gaussian-composition).
 [MaterialX PBR specification](https://github.com/AcademySoftwareFoundation/MaterialX/blob/main/documents/Specification/MaterialX.PBRSpec.md)
 
-Vulkan and Metal Forward capture the nearest opaque and alpha-masked Mesh
-surfaces into frame-owned scene-linear floating-point color and device depth
-when both opaque and transmissive draws are present. Capture requires
+Vulkan and Metal Forward capture the nearest eligible opaque and alpha-masked
+Mesh surfaces into frame-owned scene-linear floating-point color and device
+depth when a transmissive draw is present. Capture requires
 renderable, sampleable `RGBA32F` and `D32F` images. The opaque pass applies
 each surface's lighting and alpha test and bypasses the output transform. The main
 pass searches along the projected refracted ray and accepts intersections

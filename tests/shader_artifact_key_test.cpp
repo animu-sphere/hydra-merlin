@@ -244,7 +244,7 @@ int main(int argc, char** argv) {
   try {
     Require(argc == 2 || argc == 4,
         "usage: shader-artifact-key-test manifest.json [artifact-count module-count]");
-    const auto expected_artifacts = argc == 4 ? std::stoul(argv[2]) : 34U;
+    const auto expected_artifacts = argc == 4 ? std::stoul(argv[2]) : 36U;
     const auto expected_modules = argc == 4 ? std::stoul(argv[3]) : 14U;
     const auto manifest = CompactJson(Read(argv[1]));
 
