@@ -12,6 +12,7 @@ work in the [roadmap](../roadmap/). Not every patch needs a separate file here.
 
 | Version | Record | Theme |
 | --- | --- | --- |
+| v0.18.2 | [v0.18.2](v0.18.2.md) | Forward transparency and refraction fixes |
 | v0.18.1 | [v0.18.1](v0.18.1.md) | Directional Forward shadows and usdview picking |
 | v0.18.0 | [v0.18.0](v0.18.0.md) | Forward materials, lighting, and opt-in 8K Metal Gaussian tiles |
 | v0.17.0 | [v0.17.0](v0.17.0.md) | Gaussian contribution culling and CPU Catmull–Clark |

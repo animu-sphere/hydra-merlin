@@ -8,6 +8,8 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-01
+
 ### Added
 
 - Vulkan and Metal Forward composite back-to-front alpha-blended Mesh draws
@@ -20,6 +22,9 @@ after its public API and release process are established.
 
 - Metal refreshes Mesh, texture, and sampler resources when switching between
   scenes that reuse the same resource handles and revisions.
+- Forward reconstructs scene depth locally at subpixel refraction hits and
+  filters radiance across depth-consistent samples, reducing speckling on
+  refractive surfaces such as the Open Chess Set pawns.
 
 ## [0.18.1] - 2026-11-30
 
@@ -1518,7 +1523,8 @@ after its public API and release process are established.
 Granular pre-release progress is retained in the
 [delivery history](docs/reports/delivery-history.md).
 
-[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.1...main
+[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.2...main
+[0.18.2]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/animu-sphere/hydra-merlin/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/animu-sphere/hydra-merlin/compare/v0.16.8...v0.17.0
