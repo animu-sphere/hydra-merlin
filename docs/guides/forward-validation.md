@@ -44,6 +44,18 @@ generated-material comparison runs as `merlin-vulkan-generated-material` when
 the optional MaterialX compiler and its Forward artifacts are enabled. Native
 output lives under `tests/forward-images-{handwritten,generated}/{color,white}`.
 
+In a Vulkan build with `MERLIN_ENABLE_MATERIALX=ON`, run the generated graph,
+target-reflection, and execution checks together:
+
+```sh
+ctest --test-dir build/vulkan -C Release -L materialx --output-on-failure
+```
+
+The Vulkan fixture compares sampled colors for both `place2d` operation orders
+after parameter edits, checks sRGB decoding for a caller-bound sRGB texture,
+and verifies generated and UV0 fallback draws sharing one material. It checks
+pipeline reuse after UV placement edits and resource or geometry restoration.
+
 Run the native Metal gate in a Metal build:
 
 ```sh

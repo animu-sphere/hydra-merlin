@@ -135,6 +135,15 @@ derives backend-owned descriptor layouts from the logical resource contract,
 and the accepted SPIR-V/Metal artifacts and reflection are retained as
 installed build evidence.
 
+Generated UV0 uses a `vector2` from the renderer's Mesh texture coordinates.
+The compiler reports an unsupported input for other reflected UV sets or
+widths. MaterialXGenSlang evaluates `place2d` with the upstream pivot, scale,
+rotation, offset, and operation order. These inputs are instance parameters
+when authored as literals. A Vulkan draw missing the required UV0 uses
+handwritten Forward and emits a material diagnostic naming `texcoord_0`.
+Meshes with valid UV0 can use the same material's generated pipeline in that
+frame.
+
 `merlin/core/material_abi.hpp` owns the agreement itself, in Core and without a
 MaterialX, Slang, or backend type. It separates the two questions a consumer of
 a generated module has to ask. Whether the consumer can use the module is

@@ -50,8 +50,14 @@ MaterialUniforms Renderer::Impl::MakeMaterialUniforms(
 void Renderer::Impl::RejectGeneratedMaterial(std::size_t index,
     MaterialDiagnosticCategory category,
     std::string message) {
-  const auto& module = *material_records_[index].module;
   selected_material_artifacts_[index] = nullptr;
+  ReportGeneratedMaterialFallback(*material_records_[index].module, category,
+      std::move(message));
+}
+
+void Renderer::Impl::ReportGeneratedMaterialFallback(const MaterialModule& module,
+    MaterialDiagnosticCategory category, std::string message,
+    std::string input_name) {
   MaterialDiagnostic diagnostic;
   diagnostic.category = category;
   diagnostic.severity = DiagnosticSeverity::Error;
@@ -59,8 +65,16 @@ void Renderer::Impl::RejectGeneratedMaterial(std::size_t index,
   diagnostic.message = std::move(message);
   diagnostic.context.material_identity = module.key;
   diagnostic.context.backend_target = "spirv";
+  diagnostic.context.input_name = std::move(input_name);
   frame_counters_.material_fallbacks.Record(diagnostic.fallback);
   frame_material_diagnostics_.push_back(std::move(diagnostic));
+}
+
+bool Renderer::Impl::SupportsGeneratedMaterialGeometry(const MaterialModule& module,
+    const extraction::GeometryRecord& geometry) noexcept {
+  return geometry.has_texcoords ||
+         (static_cast<std::uint32_t>(module.requirements.inputs) &
+             static_cast<std::uint32_t>(MaterialInputRequirement::Texcoord0)) == 0U;
 }
 
 std::optional<std::size_t> Renderer::Impl::PackedMaterialValueSize(
@@ -493,6 +507,7 @@ void Renderer::Impl::PrepareMaterialDescriptors(
     // pool/buffer mutation so failed preparation cannot reuse old bindings.
     frame.material_descriptor_source.reset();
     frame.material_descriptor_sets.clear();
+    frame.generated_material_descriptor_sets.clear();
   }
   if (material_records_.empty()) {
     return;
@@ -527,9 +542,11 @@ void Renderer::Impl::PrepareMaterialDescriptors(
           std::max(maximum_sampled_images, artifact_images);
       maximum_samplers = std::max(maximum_samplers, artifact_samplers);
     }
+    const auto generated_sets_per_material = generated_material_artifacts_.empty() ? 0U : 1U;
     std::vector<VkDescriptorPoolSize> sizes{
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, material_count * 6U},
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, material_count * 2U},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+            material_count * (1U + 2U * generated_sets_per_material)},
     };
     if (maximum_sampled_images != 0U) {
       sizes.push_back({VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -541,7 +558,7 @@ void Renderer::Impl::PrepareMaterialDescriptors(
     }
     VkDescriptorPoolCreateInfo info{
         VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    info.maxSets = material_count;
+    info.maxSets = material_count * (1U + generated_sets_per_material);
     info.poolSizeCount = static_cast<std::uint32_t>(sizes.size());
     info.pPoolSizes = sizes.data();
     Check(vkCreateDescriptorPool(device_, &info, nullptr,
@@ -617,24 +634,32 @@ void Renderer::Impl::PrepareMaterialDescriptors(
   if (reuse_descriptors) {
     return;
   }
-  std::vector<VkDescriptorSetLayout> layouts(material_count);
-  for (std::uint32_t i = 0; i < material_count; ++i) {
-    const auto* artifact = selected_material_artifacts_[i];
-    layouts[i] =
-        artifact == nullptr
-            ? descriptor_set_layout_
-            : generated_descriptor_set_layouts_.at(artifact->module_key);
+  // A generated module can share one material with a handwritten draw, so
+  // keep the handwritten descriptors alongside each selected generated set.
+  std::vector<VkDescriptorSetLayout> layouts(material_count, descriptor_set_layout_);
+  for (const auto* artifact : selected_material_artifacts_) {
+    if (artifact != nullptr) {
+      layouts.push_back(generated_descriptor_set_layouts_.at(artifact->module_key));
+    }
   }
-  frame.material_descriptor_sets.resize(material_count);
+  std::vector<VkDescriptorSet> descriptor_sets(layouts.size());
   VkDescriptorSetAllocateInfo allocate{
       VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
   allocate.descriptorPool = frame.descriptor_pool;
-  allocate.descriptorSetCount = material_count;
+  allocate.descriptorSetCount = static_cast<std::uint32_t>(descriptor_sets.size());
   allocate.pSetLayouts = layouts.data();
   Check(vkAllocateDescriptorSets(device_, &allocate,
-            frame.material_descriptor_sets.data()),
+            descriptor_sets.data()),
       "allocate material descriptor sets");
-  frame_counters_.descriptor_allocation_count += material_count;
+  frame_counters_.descriptor_allocation_count += descriptor_sets.size();
+  auto next_generated = descriptor_sets.begin() + material_count;
+  frame.material_descriptor_sets.assign(descriptor_sets.begin(), next_generated);
+  frame.generated_material_descriptor_sets.resize(material_count);
+  for (std::uint32_t i = 0; i < material_count; ++i) {
+    if (selected_material_artifacts_[i] != nullptr) {
+      frame.generated_material_descriptor_sets[i] = *next_generated++;
+    }
+  }
 
   // Writes point into image_infos, so its reservation must never grow.
   std::size_t maximum_image_infos = material_count * 6U;
@@ -663,13 +688,14 @@ void Renderer::Impl::PrepareMaterialDescriptors(
     buffer_infos[i] = {frame.material_uniforms.handle, uniform_stride * i,
         sizeof(MaterialUniforms)};
     if (const auto* artifact = selected_material_artifacts_[i]) {
+      const auto generated_set = frame.generated_material_descriptor_sets[i];
       generated_buffer_infos[i] = {
           frame.generated_parameter_uniforms.handle,
           frame.generated_parameter_offsets[i],
           artifact->parameter_buffer_size};
       VkWriteDescriptorSet parameter_write{
           VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-      parameter_write.dstSet = frame.material_descriptor_sets[i];
+      parameter_write.dstSet = generated_set;
       parameter_write.dstBinding = artifact->parameter_binding;
       parameter_write.descriptorCount = 1;
       parameter_write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -708,7 +734,7 @@ void Renderer::Impl::PrepareMaterialDescriptors(
               }
               VkWriteDescriptorSet write{
                   VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-              write.dstSet = frame.material_descriptor_sets[i];
+              write.dstSet = generated_set;
               write.dstBinding = binding;
               write.descriptorCount = resource.array_size;
               write.descriptorType = descriptor_type;
@@ -729,13 +755,12 @@ void Renderer::Impl::PrepareMaterialDescriptors(
 
       VkWriteDescriptorSet material_write{
           VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-      material_write.dstSet = frame.material_descriptor_sets[i];
+      material_write.dstSet = generated_set;
       material_write.dstBinding = artifact->material_constants_binding;
       material_write.descriptorCount = 1;
       material_write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
       material_write.pBufferInfo = &buffer_infos[i];
       writes.push_back(material_write);
-      continue;
     }
     const auto& material = material_records_[i];
     const auto write_texture =
@@ -898,6 +923,7 @@ void Renderer::Impl::RecordForwardMeshes(VkCommandBuffer command, FrameContext& 
       ++frame_counters_.gpu_driven_indirect_draw_count;
     }
   } else if (draw_mesh_surfaces) {
+    std::set<std::uint32_t> reported_missing_uv;
     const auto count = blended ? frame.blended_draws.size() : draw_records_.size();
     for (std::size_t index = 0; index < count; ++index) {
       const auto i = blended ? frame.blended_draws[index] : index;
@@ -927,6 +953,16 @@ void Renderer::Impl::RecordForwardMeshes(VkCommandBuffer command, FrameContext& 
       const auto* generated_artifact =
           use_surface_materials ? selected_material_artifacts_[draw.material_index]
                                 : nullptr;
+      if (generated_artifact != nullptr &&
+          !SupportsGeneratedMaterialGeometry(*material.module, geometry)) {
+        generated_artifact = nullptr;
+        if (!opaque_capture && reported_missing_uv.insert(draw.material_index).second) {
+          ReportGeneratedMaterialFallback(*material.module,
+              MaterialDiagnosticCategory::UnsupportedInput,
+              "the generated material requires UV0 but the drawn mesh has no texcoords",
+              "texcoord_0");
+        }
+      }
       const bool use_gpu_scene =
           gpu_scene_ready && generated_artifact == nullptr;
       if (!opaque_capture && generated_artifact != nullptr) {
@@ -974,8 +1010,10 @@ void Renderer::Impl::RecordForwardMeshes(VkCommandBuffer command, FrameContext& 
             static_cast<std::uint32_t>(descriptor_sets.size()),
             descriptor_sets.data(), 1, &dynamic_offset);
       } else {
-        const std::array descriptor_sets{frame.material_descriptor_sets[draw.material_index],
-            environment_set};
+        const auto material_set = generated_artifact != nullptr
+            ? frame.generated_material_descriptor_sets[draw.material_index]
+            : frame.material_descriptor_sets[draw.material_index];
+        const std::array descriptor_sets{material_set, environment_set};
         vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
             pipeline_layout, 0, generated_artifact != nullptr ? 1U : 2U,
             descriptor_sets.data(), 0, nullptr);

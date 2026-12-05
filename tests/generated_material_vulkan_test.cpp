@@ -7,8 +7,9 @@
 #include <merlin/vulkan/renderer.hpp>
 #include "forward_image_fixture.hpp"
 
-#include <cassert>
+#include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -17,6 +18,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -98,23 +100,28 @@ int main(int argc, char** argv) {
       "merlin_materialx_standard_surface_forward_fragment";
   standard_artifact.parameter_binding = 0;
   standard_artifact.material_constants_binding = 31;
-  standard_artifact.parameter_buffer_size = 112;
+  standard_artifact.parameter_buffer_size = 144;
   standard_artifact.parameter_bindings = {
       {"base", merlin::MaterialValueType::Float, 1, 0, 0},
       {"metalness", merlin::MaterialValueType::Float, 1, 4, 0},
       {"specular_roughness", merlin::MaterialValueType::Float, 1, 8, 0},
       {"uv_index", merlin::MaterialValueType::Integer, 1, 12, 0},
-      {"albedo_layer", merlin::MaterialValueType::Integer, 1, 16, 0},
-      {"albedo_default", merlin::MaterialValueType::Float3, 1, 32, 0},
-      {"albedo_uaddressmode", merlin::MaterialValueType::Integer, 1, 44, 0},
-      {"albedo_vaddressmode", merlin::MaterialValueType::Integer, 1, 48, 0},
-      {"albedo_filtertype", merlin::MaterialValueType::Integer, 1, 52, 0},
-      {"albedo_framerange", merlin::MaterialValueType::Integer, 1, 56, 0},
-      {"albedo_frameoffset", merlin::MaterialValueType::Integer, 1, 60, 0},
-      {"albedo_frameendaction", merlin::MaterialValueType::Integer, 1, 64, 0},
-      {"albedo_uv_scale", merlin::MaterialValueType::Float2, 1, 72, 0},
-      {"albedo_uv_offset", merlin::MaterialValueType::Float2, 1, 80, 0},
-      {"tinted_albedo_in2", merlin::MaterialValueType::Float3, 1, 96, 0},
+      {"placement_pivot", merlin::MaterialValueType::Float2, 1, 16, 0},
+      {"placement_scale", merlin::MaterialValueType::Float2, 1, 24, 0},
+      {"placement_rotate", merlin::MaterialValueType::Float, 1, 32, 0},
+      {"placement_offset", merlin::MaterialValueType::Float2, 1, 40, 0},
+      {"placement_operationorder", merlin::MaterialValueType::Integer, 1, 48, 0},
+      {"albedo_layer", merlin::MaterialValueType::Integer, 1, 52, 0},
+      {"albedo_default", merlin::MaterialValueType::Float3, 1, 64, 0},
+      {"albedo_uaddressmode", merlin::MaterialValueType::Integer, 1, 76, 0},
+      {"albedo_vaddressmode", merlin::MaterialValueType::Integer, 1, 80, 0},
+      {"albedo_filtertype", merlin::MaterialValueType::Integer, 1, 84, 0},
+      {"albedo_framerange", merlin::MaterialValueType::Integer, 1, 88, 0},
+      {"albedo_frameoffset", merlin::MaterialValueType::Integer, 1, 92, 0},
+      {"albedo_frameendaction", merlin::MaterialValueType::Integer, 1, 96, 0},
+      {"albedo_uv_scale", merlin::MaterialValueType::Float2, 1, 104, 0},
+      {"albedo_uv_offset", merlin::MaterialValueType::Float2, 1, 112, 0},
+      {"tinted_albedo_in2", merlin::MaterialValueType::Float3, 1, 128, 0},
   };
   standard_artifact.resource_bindings = {
       {"albedo_file", merlin::MaterialValueType::CombinedTextureSampler,
@@ -156,7 +163,7 @@ int main(int argc, char** argv) {
   mesh.positions = {{-0.8F, -0.8F, 0.2F}, {0.8F, -0.8F, 0.2F},
       {0.8F, 0.8F, 0.2F}, {-0.8F, 0.8F, 0.2F}};
   mesh.normals.assign(4, {0.0F, 0.0F, 1.0F});
-  mesh.texcoords.assign(4, {0.0F, 0.0F});
+  mesh.texcoords.assign(4, {0.25F, 0.25F});
   mesh.indices = {0, 1, 2, 0, 2, 3};
   const auto mesh_handle = world.CreateMesh(mesh);
 
@@ -286,9 +293,9 @@ int main(int argc, char** argv) {
 
   merlin::TextureDescriptor generated_texture;
   generated_texture.label = "generated-checker";
-  generated_texture.width = 1;
+  generated_texture.width = 2;
   generated_texture.height = 1;
-  generated_texture.pixels = {128, 64, 255, 255};
+  generated_texture.pixels = {128, 64, 255, 255, 32, 192, 96, 255};
   const auto generated_texture_handle =
       world.CreateTexture(generated_texture);
   merlin::SamplerDescriptor generated_sampler;
@@ -300,6 +307,7 @@ int main(int argc, char** argv) {
   merlin::MaterialDescriptor standard_material;
   standard_material.label = "generated-standard-surface";
   standard_material.features = merlin::MaterialFeature::None;
+  standard_material.parameters.base_color = {0.0F, 1.0F, 0.0F, 1.0F};
   standard_material.module = standard.module->logical_module;
   standard_material.generated_parameters = standard.module->parameter_defaults;
   standard_material.generated_resources.key = standard.module->resource_key;
@@ -322,7 +330,49 @@ int main(int argc, char** argv) {
   assert(Near(CenterChannel(textured, 1), 35));
   assert(Near(CenterChannel(textured, 2), 92));
 
-  generated_texture.pixels = {255, 128, 64, 255};
+  const auto set_placement_parameter = [&](std::string_view name,
+                                             merlin::MaterialValue value) {
+    auto& parameters = standard_material.generated_parameters.entries;
+    const auto entry = std::find_if(parameters.begin(), parameters.end(),
+        [&](const auto& parameter) { return parameter.name == name; });
+    Require(entry != parameters.end(), "expected a reflected place2d parameter");
+    entry->values.at(0) = value;
+  };
+  const auto render_placement_edit = [&](std::string_view parameter_key) {
+    standard_material.generated_parameters.key = parameter_key;
+    world.UpdateMaterial(standard_material_handle, standard_material,
+        merlin::ChangeAspect::MaterialParameters);
+    const auto result = render();
+    Require(result.counters.pipeline_creation_count == 0 &&
+                result.counters.generated_material_draw_count == 1 &&
+                result.material_diagnostics.empty(),
+        "place2d edit did not reuse the generated pipeline");
+    return result;
+  };
+
+  set_placement_parameter("placement_pivot", merlin::Vec2{0.5F, 0.5F});
+  set_placement_parameter("placement_scale", merlin::Vec2{2.0F, 1.0F});
+  set_placement_parameter("placement_rotate", 90.0F);
+  set_placement_parameter("placement_offset", merlin::Vec2{-0.35F, 0.2F});
+  // SRT maps (0.25, 0.25) to (0.6, 0.425), on the second texel.
+  const auto srt = render_placement_edit("sha256:placement-srt");
+  Require(Near(CenterChannel(srt, 0), 23) && Near(CenterChannel(srt, 1), 104) &&
+              Near(CenterChannel(srt, 2), 35),
+      "place2d scale/rotate/translate did not sample the second texel");
+
+  // TRS maps the same point to (0.275, 0.4), back on the first texel.
+  set_placement_parameter("placement_operationorder", std::int32_t{1});
+  const auto trs = render_placement_edit("sha256:placement-trs");
+  Require(trs.color.pixels == textured.color.pixels,
+      "place2d translate/rotate/scale did not sample the first texel");
+
+  standard_material.generated_parameters = standard.module->parameter_defaults;
+  const auto restored_placement =
+      render_placement_edit(standard.module->instance_key);
+  Require(restored_placement.color.pixels == textured.color.pixels,
+      "restoring place2d defaults did not restore the original image");
+
+  generated_texture.pixels = {255, 128, 64, 255, 32, 192, 96, 255};
   world.UpdateTexture(generated_texture_handle, generated_texture);
   const auto texture_edited = render();
   assert(texture_edited.counters.pipeline_creation_count == 0);
@@ -341,6 +391,64 @@ int main(int argc, char** argv) {
   assert(missing_resource.material_diagnostics.size() == 1);
   assert(missing_resource.material_diagnostics.front().category ==
          merlin::MaterialDiagnosticCategory::MissingTexture);
+
+  // Restore the asset with the same bytes in an sRGB texture. The Vulkan
+  // resource decodes RGB before the generated material applies the tint.
+  generated_texture.format = merlin::TextureFormat::Rgba8Srgb;
+  standard_material.generated_resources.entries.front().values.front().texture =
+      world.CreateTexture(generated_texture);
+  standard_material.generated_resources.key = "sha256:rebound-srgb-texture";
+  world.UpdateMaterial(standard_material_handle, standard_material,
+      merlin::ChangeAspect::MaterialResources);
+  const auto recovered = render();
+  Require(recovered.counters.generated_material_draw_count == 1 &&
+              recovered.counters.generated_material_fallback_count == 0 &&
+              recovered.counters.pipeline_creation_count == 0 &&
+              recovered.material_diagnostics.empty(),
+      "rebinding the image did not recover the cached generated pipeline");
+  Require(Near(CenterChannel(recovered, 0), 184) &&
+              Near(CenterChannel(recovered, 1), 30) &&
+              Near(CenterChannel(recovered, 2), 5),
+      "generated material treated an sRGB texture as linear data");
+
+  auto mesh_without_uv = mesh;
+  mesh_without_uv.label = "generated-material-no-uv";
+  mesh_without_uv.texcoords.clear();
+  for (auto& position : mesh_without_uv.positions) {
+    position.x *= 0.5F;
+    position.y *= 0.5F;
+    position.z = 0.1F;
+  }
+  const auto mesh_without_uv_handle = world.CreateMesh(mesh_without_uv);
+  auto instance_without_uv = instance;
+  instance_without_uv.mesh = mesh_without_uv_handle;
+  const auto instance_without_uv_handle = world.CreateInstance(instance_without_uv);
+  const auto mixed_geometry = render();
+  Require(mixed_geometry.counters.generated_material_draw_count == 1 &&
+              mixed_geometry.counters.generated_material_fallback_count == 1 &&
+              mixed_geometry.material_diagnostics.size() == 1,
+      "missing UV0 must fall back only for the draw without coordinates");
+  const auto& missing_uv = mixed_geometry.material_diagnostics.front();
+  Require(missing_uv.category == merlin::MaterialDiagnosticCategory::UnsupportedInput &&
+              missing_uv.context.input_name == "texcoord_0" &&
+              missing_uv.fallback == merlin::MaterialFallback::BasicMaterial,
+      "missing UV0 did not report the expected material fallback");
+  Require(Near(CenterChannel(mixed_geometry, 0), 0) &&
+              Near(CenterChannel(mixed_geometry, 1), 255) &&
+              Near(CenterChannel(mixed_geometry, 2), 0),
+      "the draw without UV0 did not use handwritten Forward");
+
+  mesh_without_uv.texcoords = mesh.texcoords;
+  world.UpdateMesh(mesh_without_uv_handle, mesh_without_uv);
+  const auto restored_uv = render();
+  Require(restored_uv.counters.generated_material_draw_count == 2 &&
+              restored_uv.counters.generated_material_fallback_count == 0 &&
+              restored_uv.counters.pipeline_creation_count == 0 &&
+              restored_uv.material_diagnostics.empty() &&
+              restored_uv.color.pixels == recovered.color.pixels,
+      "restoring UV0 did not recover the original generated result");
+  world.Remove(instance_without_uv_handle);
+  world.Remove(mesh_without_uv_handle);
 
   instance.material = material_handle;
   world.UpdateInstance(instance_handle, instance,

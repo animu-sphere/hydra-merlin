@@ -8,6 +8,18 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+### Added
+
+- MaterialXGenSlang evaluates Standard Surface image UV placement through
+  `place2d`, including both transform orders. Editing placement values reuses
+  the generated module and its Vulkan Forward pipeline.
+
+### Fixed
+
+- Vulkan Forward uses the handwritten material for draws that lack the UV0
+  required by a generated material and reports the missing input. Draws with
+  UV0 can use the same material's generated pipeline in the same frame.
+
 ## [0.18.3] - 2026-12-05
 
 ### Added

@@ -450,6 +450,7 @@ public:
     std::vector<std::size_t> blended_draws;
     std::uint32_t descriptor_capacity{};
     std::vector<VkDescriptorSet> material_descriptor_sets;
+    std::vector<VkDescriptorSet> generated_material_descriptor_sets;
     VkDescriptorSet bindless_material_descriptor_set{};
     VkDeviceSize material_uniform_stride{};
     Buffer material_uniforms;
@@ -855,6 +856,13 @@ public:
   void RejectGeneratedMaterial(std::size_t index,
       MaterialDiagnosticCategory category,
       std::string message);
+
+  void ReportGeneratedMaterialFallback(const MaterialModule& module,
+      MaterialDiagnosticCategory category, std::string message,
+      std::string input_name = {});
+
+  static bool SupportsGeneratedMaterialGeometry(const MaterialModule& module,
+      const extraction::GeometryRecord& geometry) noexcept;
 
   static std::optional<std::size_t> PackedMaterialValueSize(
       MaterialValueType type) noexcept;

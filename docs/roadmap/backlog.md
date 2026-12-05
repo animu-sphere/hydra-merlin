@@ -30,10 +30,12 @@ cost evidence.
 
 ### Forward material and lighting follow-ups
 
-**Goal:** Extend MaterialX graph and texture-coordinate coverage, add textured
-area emitters, more light shapes and additional shadow casters, and evaluate
-asynchronous material compilation, texture residency, and Forward/Visibility
-material parity. The [directional shadow contract](../design/forward-lighting.md#directional-shadows)
+The [current MaterialX milestone](current.md#v0184--materialx-production-hardening)
+tracks generated material and Forward validation work.
+
+**Goal:** Add textured area emitters, more light shapes and additional shadow
+casters, and evaluate Forward/Visibility material parity. The
+[directional shadow contract](../design/forward-lighting.md#directional-shadows)
 defines the first profile.
 
 **Depends on:** The

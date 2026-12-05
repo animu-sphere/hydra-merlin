@@ -571,12 +571,18 @@ std::optional<LogicalModuleError> PopulateLogicalModule(
   for (const auto& input : module.inputs) {
     const auto semantic = Lowercase(input.name + " " + input.variable);
     if (semantic.find("texcoord") != std::string::npos) {
-      if (semantic.find("texcoord_0") == std::string::npos) {
+      if (input.variable != "texcoord_0") {
         return LogicalModuleError{
             DiagnosticCode::UnsupportedInput, input.variable,
             "Only texture coordinate set 0 is supported by the material "
-            "contract; reflected input was '" +
+            "contract. Reflected input was '" +
                 input.variable + "'"};
+      }
+      if (input.type != "vector2") {
+        return LogicalModuleError{
+            DiagnosticCode::UnsupportedInput, input.variable,
+            "Texture coordinate set 0 must have type vector2. "
+            "Reflected type was '" + input.type + "'"};
       }
       logical.requirements.inputs |= MaterialInputRequirement::Texcoord0;
     }
@@ -674,7 +680,7 @@ std::map<std::string, std::string> FindUnsupportedNodes(
     const mx::ElementPtr& renderable, bool standard_surface) {
   static const std::set<std::string_view> supported = {
       "add", "constant", "convert", "image", "mix", "multiply", "normal",
-      "texcoord"};
+      "place2d", "texcoord"};
   std::map<std::string, std::string> unsupported;
   const auto inspect = [&unsupported,
                            standard_surface](const mx::ElementPtr& element) {
