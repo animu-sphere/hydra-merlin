@@ -22,14 +22,19 @@ after its public API and release process are established.
   and keeps the base shading normal when a fragment has no usable frame.
 - GPU-free validation compiles the four generated MaterialX surface fixtures
   into Metal Forward and opaque capture shaders and checks their reflected
-  bindings. The Vulkan image gate reports first-use and warm timings and
-  verifies reuse of generated pipelines and shader modules after material edits.
+  bindings. The Vulkan image gate reports MaterialX generation, first-use and
+  warm timings and verifies reuse of generated pipelines and shader modules
+  after material edits.
 
 ### Fixed
 
 - Vulkan Forward uses the handwritten material for draws that lack the UV0
   required by a generated material and reports the missing input. Draws with
   UV0 can use the same material's generated pipeline in the same frame.
+- Vulkan includes a generated backdrop in the opaque capture for refraction
+  even when a transmissive draw uses handwritten Forward because UV0 is
+  missing. Generated opaque capture pipelines use the same diagnostic and
+  fallback policy as the main Forward pass.
 
 ## [0.18.3] - 2026-12-05
 

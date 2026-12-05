@@ -1131,7 +1131,7 @@ Renderer::Impl::DrawPipelineVariant Renderer::Impl::MakeDrawPipelineVariant(
 }
 
 void Renderer::Impl::PreflightGeneratedMaterialPipelines(
-    const extraction::FrameSnapshot& snapshot) {
+    const extraction::FrameSnapshot& snapshot, bool opaque_capture) {
   if (std::none_of(selected_material_artifacts_.begin(),
           selected_material_artifacts_.end(),
           [](const auto* artifact) { return artifact != nullptr; })) {
@@ -1165,6 +1165,11 @@ void Renderer::Impl::PreflightGeneratedMaterialPipelines(
         snapshot.instance_orientation_revision;
   }
   std::set<std::string> failed_modules;
+  const auto pass_flag = opaque_capture ? kOpaqueCapturePipelineFlag : 0U;
+  const auto* failure_message = opaque_capture
+      ? "the registered Vulkan material artifact could not create an opaque "
+        "capture pipeline"
+      : "the registered Vulkan material artifact could not create a Forward pipeline";
   for (const auto& [material_index, variant_key] : generated_preflight_variants_) {
     const auto* artifact = selected_material_artifacts_[material_index];
     if (artifact == nullptr) {
@@ -1172,14 +1177,12 @@ void Renderer::Impl::PreflightGeneratedMaterialPipelines(
     }
     if (failed_modules.contains(artifact->module_key)) {
       RejectGeneratedMaterial(
-          material_index, MaterialDiagnosticCategory::TargetFailure,
-          "the registered Vulkan material artifact could not create a "
-          "Forward pipeline");
+          material_index, MaterialDiagnosticCategory::TargetFailure, failure_message);
       continue;
     }
     try {
       (void)EnsureGeneratedPipeline(active_target_->shaders, *artifact,
-          variant_key);
+          variant_key | pass_flag);
     } catch (const RendererError& error) {
       if (error.code() == RendererErrorCode::DeviceLost ||
           error.code() == RendererErrorCode::ResourceExhausted ||
@@ -1188,9 +1191,7 @@ void Renderer::Impl::PreflightGeneratedMaterialPipelines(
       }
       failed_modules.insert(artifact->module_key);
       RejectGeneratedMaterial(
-          material_index, MaterialDiagnosticCategory::TargetFailure,
-          "the registered Vulkan material artifact could not create a "
-          "Forward pipeline");
+          material_index, MaterialDiagnosticCategory::TargetFailure, failure_message);
     }
   }
 }

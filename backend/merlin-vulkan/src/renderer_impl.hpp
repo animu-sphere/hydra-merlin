@@ -997,6 +997,8 @@ public:
   void PrepareSpecularEnvironment(FrameContext& frame, TextureHandle atlas,
       VkImageView shadow_depth);
   bool NeedsOpaqueSceneCapture(const RenderRequest& request) const;
+  const GeneratedMaterialArtifact* GeneratedArtifactForDraw(
+      const extraction::DrawRecord& draw) const;
   bool IsTransmissiveDraw(const extraction::DrawRecord& draw) const;
   void RecordForwardMeshes(VkCommandBuffer command, FrameContext& frame,
       const RenderRequest& request, render::ForwardMeshPass pass);
@@ -1098,7 +1100,7 @@ public:
       const extraction::FrameSnapshot& snapshot) const;
 
   void PreflightGeneratedMaterialPipelines(
-      const extraction::FrameSnapshot& snapshot);
+      const extraction::FrameSnapshot& snapshot, bool opaque_capture);
 
   void RecordGaussianGpuPreparation(VkCommandBuffer command,
       const FrameContext& frame);
