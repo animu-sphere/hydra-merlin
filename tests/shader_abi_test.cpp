@@ -115,7 +115,7 @@ void RequireCommonAbi(std::string_view json) {
   RequireField(json, "spot_light_inner_angles", 912, 32);
   RequireField(json, "world_to_shadow", 944, 64);
   RequireField(json, "shadow_parameters", 1008, 16);
-  RequireField(json, "rect_lights", 1024, 384, 1000);
+  RequireField(json, "area_lights", 1024, 384, 1000);
   RequireField(json, "half_width", 0, 16);
   RequireField(json, "half_height", 16, 16);
   RequireField(json, "emission_normal", 32, 16);
@@ -643,7 +643,7 @@ int main(int argc, char** argv) {
     RequireBareFilenames(manifest, "source");
 
     using namespace merlin::vulkan::shader_abi;
-    static_assert(kVersion == 31);
+    static_assert(kVersion == 32);
     static_assert(kArtifactSchemaVersion == 2);
     static_assert(kConventionalBaseColorTexture.set == 0);
     static_assert(kConventionalBaseColorTexture.binding == 0);

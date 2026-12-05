@@ -171,7 +171,9 @@ int main(int argc, char** argv) try {
   std::cout << mode << ": point-light distance, motion and mixed direct lights passed\n";
   merlin::tests::VerifyForwardSpotLights(world, render_lights, material.parameters.base_color);
   std::cout << mode << ": spot-light angular falloff, rotation and mixed direct lights passed\n";
-  merlin::tests::VerifyForwardRectLights(world, render_lights, material.parameters.base_color.x);
+  for (const auto type : {merlin::LightType::Rect, merlin::LightType::Disk}) {
+    merlin::tests::VerifyForwardAreaLights(world, render_lights, material.parameters.base_color.x, type);
+  }
 
   merlin::tests::VerifyForwardEmission(render, [&](merlin::Vec3 emission) {
     material.parameters.emissive_radiance = emission;
@@ -275,7 +277,9 @@ int main(int argc, char** argv) try {
            a.instance_id.pixels == b.instance_id.pixels;
   };
   request.forward_lighting.explicit_lights = true;
-  merlin::tests::VerifyForwardRectSpecular(world, [&] { return render_specular(0.5F); });
+  for (const auto type : {merlin::LightType::Rect, merlin::LightType::Disk}) {
+    merlin::tests::VerifyForwardAreaSpecular(world, [&] { return render_specular(0.5F); }, type);
+  }
   std::cout << mode << ": rectangle diffuse, normalization and specular passed\n";
   const auto unlit = render_specular(0.045F);
   auto& dome = request.forward_lighting.dome.emplace();

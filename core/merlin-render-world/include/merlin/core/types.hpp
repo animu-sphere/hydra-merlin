@@ -452,7 +452,8 @@ enum class LightType { Directional,
   Point,
   Spot,
   Dome,
-  Rect };
+  Rect,
+  Disk };
 
 struct SpotLightCone {
   // Outer half-angle off the emission axis. Softness is the fraction of
@@ -470,6 +471,14 @@ struct RectLightShape {
   float specular{1.0F};
 };
 
+struct DiskLightShape {
+  // Radius in the local XY plane. The source emits from the local -Z side.
+  float radius{0.5F};
+  bool normalize{};
+  float diffuse{1.0F};
+  float specular{1.0F};
+};
+
 struct LightDescriptor {
   std::string label;
   LightType type{LightType::Directional};
@@ -477,7 +486,7 @@ struct LightDescriptor {
   // Directional intensity is the face-on unit-albedo Lambert response, before
   // the renderer's lighting/output policy. Hosts convert source radiance units.
   // Point and spot intensity use the same response at one scene unit, on-axis.
-  // Rectangle intensity is emitted radiance divided by pi, before area normalization.
+  // Rectangle and disk intensity is radiance divided by pi, before area normalization.
   float intensity{1.0F};
   // Directional lights emit along transformed local -Z; shading uses the
   // opposite transformed +Z vector toward the source.
@@ -487,6 +496,7 @@ struct LightDescriptor {
   // Explicit Forward can select shadow-enabled directional lights.
   bool shadow_enabled{};
   RectLightShape rect_shape;
+  DiskLightShape disk_shape;
 };
 
 struct RenderSettingsDescriptor {

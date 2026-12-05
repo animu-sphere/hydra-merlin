@@ -54,22 +54,6 @@ Vec3 DecodeRgbe(const std::uint8_t* rgbe) {
   return {rgbe[0] * scale, rgbe[1] * scale, rgbe[2] * scale};
 }
 
-std::array<std::uint8_t, 4> EncodeRgbe(Vec3 value) {
-  const auto peak = std::max({value.x, value.y, value.z});
-  if (peak == 0.0F) {
-    return {};
-  }
-  int exponent{};
-  std::frexp(peak, &exponent);
-  exponent = std::clamp(exponent + 128, 1, 255);
-  const auto channel = [exponent](float radiance) {
-    return static_cast<std::uint8_t>(std::min(255.0,
-        std::round(std::ldexp(static_cast<double>(radiance), 136 - exponent))));
-  };
-  return {channel(value.x), channel(value.y), channel(value.z),
-      static_cast<std::uint8_t>(exponent)};
-}
-
 Panorama MakeSource(int width, int height, std::span<const std::uint8_t> rgbe) {
   Panorama result{kSourceWidth, kSourceHeight, {}};
   result.pixels.reserve(kSourceWidth * kSourceHeight);
@@ -248,6 +232,22 @@ const auto& EnvironmentBrdf() {
 
 } // namespace
 
+std::array<std::uint8_t, 4> EncodeEnvironmentRgbe(Vec3 value) {
+  const auto peak = std::max({value.x, value.y, value.z});
+  if (peak == 0.0F) {
+    return {};
+  }
+  int exponent{};
+  std::frexp(peak, &exponent);
+  exponent = std::clamp(exponent + 128, 1, 255);
+  const auto channel = [exponent](float radiance) {
+    return static_cast<std::uint8_t>(std::min(255.0,
+        std::round(std::ldexp(static_cast<double>(radiance), 136 - exponent))));
+  };
+  return {channel(value.x), channel(value.y), channel(value.z),
+      static_cast<std::uint8_t>(exponent)};
+}
+
 TextureDescriptor BuildSpecularEnvironment(std::uint32_t width,
     std::uint32_t height, std::span<const std::uint8_t> rgbe_pixels) {
   constexpr auto max_height = static_cast<std::uint32_t>(std::numeric_limits<int>::max() / 2);
@@ -265,7 +265,7 @@ TextureDescriptor BuildSpecularEnvironment(std::uint32_t width,
       source.push_back(Downsample(source.back()));
     }
   }
-  const auto uniform_pixel = uniform ? EncodeRgbe(DecodeRgbe(rgbe_pixels.data()))
+  const auto uniform_pixel = uniform ? EncodeEnvironmentRgbe(DecodeRgbe(rgbe_pixels.data()))
                                      : std::array<std::uint8_t, 4>{};
 
   TextureDescriptor result;
@@ -279,7 +279,7 @@ TextureDescriptor BuildSpecularEnvironment(std::uint32_t width,
   };
   for (int y = 0; y < kSourceHeight; ++y) {
     for (int x = 0; x < kSourceWidth; ++x) {
-      store(x, y, uniform ? uniform_pixel : EncodeRgbe(source.front().At(x, y)));
+      store(x, y, uniform ? uniform_pixel : EncodeEnvironmentRgbe(source.front().At(x, y)));
     }
   }
   int offset = kSourceHeight;
@@ -291,7 +291,7 @@ TextureDescriptor BuildSpecularEnvironment(std::uint32_t width,
       const auto theta = kPi * (y + 0.5F) / level_height;
       for (int x = 0; x < level_width; ++x) {
         const auto phi = 2.0F * kPi * (x + 0.5F) / level_width;
-        store(x, offset + y, uniform ? uniform_pixel : EncodeRgbe(Prefilter(source, samples,
+        store(x, offset + y, uniform ? uniform_pixel : EncodeEnvironmentRgbe(Prefilter(source, samples,
             std::sin(theta), std::cos(theta), std::sin(phi), std::cos(phi))));
       }
     }

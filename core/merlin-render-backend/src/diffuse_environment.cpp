@@ -65,6 +65,53 @@ Vec3 DecodeRgbe(const std::uint8_t* rgbe) {
       static_cast<float>(rgbe[2]) * scale};
 }
 
+class DiffuseProjection {
+public:
+  DiffuseProjection(std::uint32_t width, std::uint32_t height)
+      : width_(width), height_(height), delta_theta_(kPi / height),
+        delta_phi_(2.0 * kPi / width) {}
+
+  template <typename ReadRadiance>
+  void AddRow(std::uint32_t row, ReadRadiance read_radiance) {
+    const auto theta = kPi * (static_cast<double>(row) + 0.5) / height_;
+    const auto sin_theta = std::sin(theta);
+    const auto y = std::cos(theta);
+    const auto solid_angle = sin_theta * delta_theta_ * delta_phi_;
+    for (std::uint32_t column = 0; column < width_; ++column) {
+      const auto phi = 2.0 * kPi * (static_cast<double>(column) + 0.5) / width_;
+      const auto basis = ShBasis(sin_theta * std::cos(phi), y, sin_theta * std::sin(phi));
+      const auto radiance = read_radiance(column);
+      for (std::size_t coefficient = 0; coefficient < basis.size(); ++coefficient) {
+        const auto weight = basis[coefficient] * solid_angle;
+        coefficients_[coefficient][0] += radiance.x * weight;
+        coefficients_[coefficient][1] += radiance.y * weight;
+        coefficients_[coefficient][2] += radiance.z * weight;
+      }
+    }
+  }
+
+  DiffuseEnvironment Finish() const {
+    // The clamped-cosine kernel divided by pi scales bands 0, 1 and 2
+    // by 1, 2/3 and 1/4 respectively.
+    constexpr std::array<double, 9> lambert{1.0, 2.0 / 3.0, 2.0 / 3.0,
+        2.0 / 3.0, 0.25, 0.25, 0.25, 0.25, 0.25};
+    DiffuseEnvironment result{width_, height_};
+    for (std::size_t i = 0; i < coefficients_.size(); ++i) {
+      result.coefficients[i] = {static_cast<float>(coefficients_[i][0] * lambert[i]),
+          static_cast<float>(coefficients_[i][1] * lambert[i]),
+          static_cast<float>(coefficients_[i][2] * lambert[i]), 0.0F};
+    }
+    return result;
+  }
+
+private:
+  std::uint32_t width_;
+  std::uint32_t height_;
+  double delta_theta_;
+  double delta_phi_;
+  std::array<std::array<double, 3>, 9> coefficients_{};
+};
+
 } // namespace
 
 DiffuseEnvironment LoadDiffuseEnvironment(const std::filesystem::path& path) {
@@ -103,12 +150,10 @@ DiffuseEnvironment LoadDiffuseEnvironment(
     Fail(path, "only -Y height +X width Radiance images are supported");
   }
 
-  std::array<std::array<double, 3>, 9> projection{};
+  DiffuseProjection projection(result.width, result.height);
   std::vector<std::uint8_t> pixels;
   std::vector<std::uint8_t> scanline(
       static_cast<std::size_t>(result.width) * 4U);
-  const auto delta_theta = kPi / static_cast<double>(result.height);
-  const auto delta_phi = 2.0 * kPi / static_cast<double>(result.width);
   for (std::uint32_t row = 0; row < result.height; ++row) {
     const std::array<std::uint8_t, 4> marker{
         ReadByte(stream, path), ReadByte(stream, path), ReadByte(stream, path),
@@ -144,16 +189,7 @@ DiffuseEnvironment LoadDiffuseEnvironment(
       }
     }
 
-    const auto theta =
-        kPi * (static_cast<double>(row) + 0.5) / result.height;
-    const auto sin_theta = std::sin(theta);
-    const auto y = std::cos(theta);
-    const auto solid_angle = sin_theta * delta_theta * delta_phi;
-    for (std::uint32_t column = 0; column < result.width; ++column) {
-      const auto phi =
-          2.0 * kPi * (static_cast<double>(column) + 0.5) / result.width;
-      const auto x = sin_theta * std::cos(phi);
-      const auto z = sin_theta * std::sin(phi);
+    projection.AddRow(row, [&](std::uint32_t column) {
       const std::array<std::uint8_t, 4> rgbe{
           scanline[column], scanline[result.width + column],
           scanline[2U * result.width + column],
@@ -161,38 +197,38 @@ DiffuseEnvironment LoadDiffuseEnvironment(
       if (rgbe_pixels != nullptr) {
         pixels.insert(pixels.end(), rgbe.begin(), rgbe.end());
       }
-      const auto radiance = DecodeRgbe(rgbe.data());
-      const auto basis = ShBasis(x, y, z);
-      for (std::size_t coefficient = 0; coefficient < basis.size();
-          ++coefficient) {
-        const auto weight = basis[coefficient] * solid_angle;
-        projection[coefficient][0] += radiance.x * weight;
-        projection[coefficient][1] += radiance.y * weight;
-        projection[coefficient][2] += radiance.z * weight;
-      }
-    }
-  }
-
-  // The clamped-cosine convolution divided by pi has multipliers 1, 2/3,
-  // and 1/4 for bands l=0, l=1, and l=2 respectively.
-  constexpr std::array<double, 9> lambert{
-      1.0, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0,
-      0.25, 0.25, 0.25, 0.25, 0.25};
-  for (std::size_t coefficient = 0; coefficient < projection.size();
-      ++coefficient) {
-    result.coefficients[coefficient] = {
-        static_cast<float>(projection[coefficient][0] *
-                           lambert[coefficient]),
-        static_cast<float>(projection[coefficient][1] *
-                           lambert[coefficient]),
-        static_cast<float>(projection[coefficient][2] *
-                           lambert[coefficient]),
-        0.0F};
+      return DecodeRgbe(rgbe.data());
+    });
   }
   if (rgbe_pixels != nullptr) {
     *rgbe_pixels = std::move(pixels);
   }
-  return result;
+  return projection.Finish();
+}
+
+DiffuseEnvironment ProjectDiffuseEnvironment(std::uint32_t width,
+    std::uint32_t height, std::span<const std::uint8_t> rgbe_pixels) {
+  if (width == 0 || height == 0 || rgbe_pixels.size() % 4 != 0 ||
+      static_cast<std::uint64_t>(width) * height != rgbe_pixels.size() / 4) {
+    throw RendererError(RendererErrorCode::InvalidRequest,
+        "project diffuse environment", "invalid dimensions or RGBE pixel count");
+  }
+  if (width == 1 && height == 1) {
+    auto result = UniformDiffuseEnvironment();
+    const auto radiance = DecodeRgbe(rgbe_pixels.data());
+    auto& constant = result.coefficients.front();
+    constant = {constant.x * radiance.x, constant.y * radiance.y,
+        constant.z * radiance.z, 0.0F};
+    return result;
+  }
+  DiffuseProjection projection(width, height);
+  for (std::uint32_t row = 0; row < height; ++row) {
+    const auto* row_pixels = rgbe_pixels.data() + static_cast<std::size_t>(row) * width * 4;
+    projection.AddRow(row, [row_pixels](std::uint32_t column) {
+      return DecodeRgbe(row_pixels + static_cast<std::size_t>(column) * 4);
+    });
+  }
+  return projection.Finish();
 }
 
 Vec3 EvaluateDiffuseEnvironment(const DiffuseEnvironment& environment,

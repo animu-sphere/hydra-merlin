@@ -1,6 +1,7 @@
 #include "adapter.hpp"
 #include "distant_light.hpp"
 
+#include <pxr/base/gf/half.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/vec4d.h>
 #include <pxr/base/gf/vec4f.h>
@@ -49,6 +50,7 @@
 #include <pxr/imaging/hgi/types.h>
 #include <pxr/imaging/hio/image.h>
 #include <pxr/imaging/pxOsd/tokens.h>
+#include <pxr/usd/ar/resolver.h>
 #include <pxr/usd/sdf/assetPath.h>
 
 #include <merlin/core/render_world.hpp>
@@ -2047,6 +2049,72 @@ bool HasRequestedRenderTag(const HdRprim* rprim,
              rprim->GetRenderTag()) != render_tags.end();
 }
 
+[[noreturn]] void RejectDomeExr(const std::string& asset, const char* reason) {
+  throw merlin::render::RendererError(merlin::render::RendererErrorCode::InvalidRequest,
+      "load dome OpenEXR", asset + ": " + reason);
+}
+
+template <typename Channel>
+void ReadDomeExrPixels(const HioImageSharedPtr& image, int components,
+    merlin::TextureDescriptor& texture) {
+  const auto count = static_cast<std::size_t>(texture.width) * texture.height;
+  std::vector<Channel> pixels(count * components);
+  HioImage::StorageSpec storage;
+  storage.width = image->GetWidth();
+  storage.height = image->GetHeight();
+  storage.format = image->GetFormat();
+  storage.data = pixels.data();
+  if (!image->Read(storage)) {
+    RejectDomeExr(texture.label, "could not read the image");
+  }
+  texture.pixels.resize(count * 4);
+  // Bound radiance so the l=0 SH coefficient can still fit in a float.
+  const auto valid = [](float value) {
+    return std::isfinite(value) && value <= std::numeric_limits<float>::max() / 6.0F;
+  };
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto* rgb = pixels.data() + i * components;
+    const auto r = static_cast<float>(rgb[0]);
+    const auto g = static_cast<float>(rgb[1]);
+    const auto b = static_cast<float>(rgb[2]);
+    if (!valid(r) || !valid(g) || !valid(b)) {
+      RejectDomeExr(texture.label, "RGB radiance is outside the supported finite range");
+    }
+    const auto encoded = merlin::render::EncodeEnvironmentRgbe(
+        {std::max(0.0F, r), std::max(0.0F, g), std::max(0.0F, b)});
+    std::copy(encoded.begin(), encoded.end(), texture.pixels.data() + i * 4);
+  }
+}
+
+merlin::render::DiffuseEnvironment LoadDomeExr(merlin::TextureDescriptor& texture,
+    std::uint32_t max_dimension) {
+  const auto image = HioImage::OpenForReading(texture.label, 0, 0, HioImage::Raw, true);
+  if (!image) {
+    RejectDomeExr(texture.label, "could not open the image with OpenUSD Hio");
+  }
+  const auto format = image->GetFormat();
+  const auto type = HioGetHioType(format);
+  const auto components = HioGetComponentCount(format);
+  if ((type != HioTypeHalfFloat && type != HioTypeFloat) ||
+      (components != 3 && components != 4)) {
+    RejectDomeExr(texture.label, "expected a half- or full-float RGB or RGBA image");
+  }
+  const auto width = image->GetWidth();
+  const auto height = image->GetHeight();
+  if (width <= 0 || height <= 0 ||
+      static_cast<std::uint32_t>(std::max(width, height)) > max_dimension) {
+    RejectDomeExr(texture.label, "image dimensions exceed the Forward texture limits");
+  }
+  texture.width = static_cast<std::uint32_t>(width);
+  texture.height = static_cast<std::uint32_t>(height);
+  if (type == HioTypeHalfFloat) {
+    ReadDomeExrPixels<GfHalf>(image, components, texture);
+  } else {
+    ReadDomeExrPixels<float>(image, components, texture);
+  }
+  return merlin::render::ProjectDiffuseEnvironment(texture.width, texture.height, texture.pixels);
+}
+
 class SceneBridge {
 public:
   explicit SceneBridge(
@@ -2513,17 +2581,29 @@ public:
     lights_.erase(found);
   }
 
-  void SyncDomeLight(const SdfPath& path, const std::filesystem::path& image,
+  void SyncDomeLight(const SdfPath& path, const std::string& image,
       const GfMatrix4d& world_to_environment, const merlin::Vec3& radiance_scale) {
     std::scoped_lock lock(mutex_);
     auto found = dome_textures_.find(image);
     if (found == dome_textures_.end()) {
       merlin::TextureDescriptor texture;
-      texture.label = image.empty() ? "Uniform dome" : image.filename().string();
-      const auto diffuse = image.empty() ? merlin::render::UniformDiffuseEnvironment()
-          : merlin::render::LoadDiffuseEnvironment(image, &texture.pixels);
+      texture.label = image.empty() ? "Uniform dome" : image;
+      merlin::render::DiffuseEnvironment diffuse;
       if (image.empty()) {
+        diffuse = merlin::render::UniformDiffuseEnvironment();
         texture.pixels = {128, 128, 128, 129}; // Radiance RGBE unit white.
+      } else {
+        auto extension = ArGetResolver().GetExtension(image);
+        std::ranges::transform(extension, extension.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (extension == "exr") {
+          const auto limit = renderer_ ? renderer_->capabilities().limits.max_image_dimension_2d
+                                       : 16384U;
+          diffuse = LoadDomeExr(texture, std::min(32767U, limit));
+        } else {
+          diffuse = merlin::render::LoadDiffuseEnvironment(
+              std::filesystem::path(std::u8string(image.begin(), image.end())), &texture.pixels);
+        }
       }
       texture.width = diffuse.width;
       texture.height = diffuse.height;
@@ -3725,7 +3805,7 @@ private:
   std::map<MaterialSamplerKey, MaterialSamplerEntry> material_samplers_;
   std::unordered_map<std::string, merlin::CameraHandle> cameras_;
   std::unordered_map<std::string, merlin::LightHandle> lights_;
-  std::map<std::filesystem::path, DomeTexture> dome_textures_;
+  std::map<std::string, DomeTexture> dome_textures_;
   std::map<SdfPath, DomeLight> dome_lights_;
   bool dome_background_visible_{true};
   bool hidden_surface_prepass_{};
@@ -3962,6 +4042,8 @@ public:
     const bool sphere = requested.type == merlin::LightType::Point ||
         requested.type == merlin::LightType::Spot;
     const bool rect = requested.type == merlin::LightType::Rect;
+    const bool disk = requested.type == merlin::LightType::Disk;
+    const bool area = rect || disk;
     const bool full_sync = !applied_ || retry_sync_;
     const auto reject = [&](const char* message) {
       ReportHydraDiagnostic("hydra.light.invalid-parameters", GetId(), message,
@@ -3973,7 +4055,7 @@ public:
     if ((*dirty_bits & HdLight::DirtyTransform) != 0 || full_sync) {
       requested.transform = ToMerlinMatrix(delegate->GetTransform(GetId()));
       const auto& matrix = requested.transform.values;
-      if ((sphere || rect) && (!std::isfinite(matrix[12]) ||
+      if ((sphere || area) && (!std::isfinite(matrix[12]) ||
               !std::isfinite(matrix[13]) || !std::isfinite(matrix[14]))) {
         reject("Positional lights require a finite world position");
         return;
@@ -4039,8 +4121,6 @@ public:
         requested.rect_shape = {};
         valid &= read_scalar(HdLightTokens->width, requested.rect_shape.width);
         valid &= read_scalar(HdLightTokens->height, requested.rect_shape.height);
-        valid &= read_scalar(HdLightTokens->diffuse, requested.rect_shape.diffuse);
-        valid &= read_scalar(HdLightTokens->specular, requested.rect_shape.specular);
         const auto texture = delegate->GetLightParamValue(GetId(), HdLightTokens->textureFile);
         if (!texture.IsEmpty() && (!texture.IsHolding<SdfAssetPath>() ||
                 !texture.UncheckedGet<SdfAssetPath>().GetAssetPath().empty())) {
@@ -4048,11 +4128,20 @@ public:
               "Forward shades the rectangle with its uniform authored color",
               merlin::DiagnosticDisposition::Fallback, "use-uniform-rect-light");
         }
+      } else if (disk) {
+        requested.disk_shape = {};
+        valid &= read_scalar(HdLightTokens->radius, requested.disk_shape.radius);
+      }
+      if (area) {
+        auto& diffuse = rect ? requested.rect_shape.diffuse : requested.disk_shape.diffuse;
+        auto& specular = rect ? requested.rect_shape.specular : requested.disk_shape.specular;
+        valid &= read_scalar(HdLightTokens->diffuse, diffuse);
+        valid &= read_scalar(HdLightTokens->specular, specular);
       } else {
         valid &= read_scalar(HdLightTokens->diffuse, energy.diffuse);
       }
-      if (sphere || rect) {
-        // Use the size-factor-1 Lambert conversion. Core integrates rectangle area.
+      if (sphere || area) {
+        // Use the size-factor-1 Lambert conversion. Core integrates emitter area.
         energy.angle_degrees = 0.0F;
       } else {
         valid &= read_scalar(HdLightTokens->angle, energy.angle_degrees);
@@ -4065,8 +4154,9 @@ public:
           energy.normalize = normalize.UncheckedGet<bool>();
         }
       }
-      if (rect) {
-        requested.rect_shape.normalize = energy.normalize;
+      if (area) {
+        auto& normalized = rect ? requested.rect_shape.normalize : requested.disk_shape.normalize;
+        normalized = energy.normalize;
       }
       const auto nonnegative_finite = [](float value) {
         return std::isfinite(value) && value >= 0.0F;
@@ -4075,8 +4165,8 @@ public:
                nonnegative_finite(color.z);
       const auto response =
           merlin::hydra::detail::NormalizeDistantLightEnergy(energy);
-      if ((!valid || !response) && rect) {
-        reject("Rectangle light requires numeric dimensions, finite nonnegative color and "
+      if ((!valid || !response) && area) {
+        reject("Area light requires numeric dimensions, finite nonnegative color and "
                "intensity, finite exposure, and bool normalize");
         return;
       }
@@ -4099,7 +4189,13 @@ public:
              "and representable nonnegative energy");
       return;
     }
-    if (!sphere && !rect && (full_sync ||
+    if (disk && !merlin::render::PackForwardDiskLight(requested.transform,
+                    requested.disk_shape, requested.intensity)) {
+      reject("Disk light requires a positive radius, a nondegenerate transform "
+             "and representable nonnegative energy");
+      return;
+    }
+    if (!sphere && !area && (full_sync ||
             (*dirty_bits & (HdLight::DirtyParams | HdLight::DirtyShadowParams)) != 0)) {
       const auto shadow = delegate->GetLightParamValue(GetId(), HdLightTokens->shadowEnable);
       if (!shadow.IsEmpty() && !shadow.IsHolding<bool>()) {
@@ -4145,7 +4241,7 @@ public:
       return delegate->GetLightParamValue(GetId(), name);
     };
     const auto texture = read(HdLightTokens->textureFile);
-    std::filesystem::path image;
+    std::string image;
     if (texture.IsHolding<SdfAssetPath>()) {
       const auto& asset = texture.UncheckedGet<SdfAssetPath>();
       image = asset.GetResolvedPath().empty() ? asset.GetAssetPath() : asset.GetResolvedPath();
@@ -4155,12 +4251,11 @@ public:
       if (params.IsHolding<GlfSimpleLight>()) {
         const auto hdx = PlugRegistry::GetInstance().GetPluginWithName("hdx");
         if (hdx) {
-          image = std::filesystem::path(hdx->GetResourcePath()) /
-                  "textures" / "StinsonBeach.hdr";
+          image = hdx->GetResourcePath() + "/textures/StinsonBeach.hdr";
         }
       }
-    } else if (image.filename() == "StinsonBeach.tex") {
-      image.replace_extension(".hdr");
+    } else if (image.substr(image.find_last_of("/\\") + 1) == "StinsonBeach.tex") {
+      image.replace(image.size() - 4, 4, ".hdr");
     }
     const auto invalid = [&](const std::string& message) {
       ReportHydraDiagnostic("hydra.dome.invalid-parameters", GetId(), message,
@@ -6455,7 +6550,7 @@ const TfTokenVector& HdMerlinRenderDelegate::GetSupportedSprimTypes() const {
   static const TfTokenVector types{HdPrimTypeTokens->camera,
       HdPrimTypeTokens->material,
       HdPrimTypeTokens->distantLight, HdPrimTypeTokens->sphereLight,
-      HdPrimTypeTokens->rectLight, HdPrimTypeTokens->domeLight};
+      HdPrimTypeTokens->rectLight, HdPrimTypeTokens->diskLight, HdPrimTypeTokens->domeLight};
   return types;
 }
 
@@ -6516,6 +6611,9 @@ HdSprim* HdMerlinRenderDelegate::CreateSprim(const TfToken& type_id,
   if (type_id == HdPrimTypeTokens->rectLight) {
     return new HdMerlinDirectLight(sprim_id, impl_->bridge, merlin::LightType::Rect);
   }
+  if (type_id == HdPrimTypeTokens->diskLight) {
+    return new HdMerlinDirectLight(sprim_id, impl_->bridge, merlin::LightType::Disk);
+  }
   if (type_id == HdPrimTypeTokens->domeLight) {
     return new HdMerlinDomeLight(sprim_id, impl_->bridge);
   }
@@ -6540,6 +6638,9 @@ HdSprim* HdMerlinRenderDelegate::CreateFallbackSprim(const TfToken& type_id) {
   }
   if (type_id == HdPrimTypeTokens->rectLight) {
     return new HdMerlinDirectLight(SdfPath(), impl_->bridge, merlin::LightType::Rect);
+  }
+  if (type_id == HdPrimTypeTokens->diskLight) {
+    return new HdMerlinDirectLight(SdfPath(), impl_->bridge, merlin::LightType::Disk);
   }
   if (type_id == HdPrimTypeTokens->domeLight) {
     return new HdMerlinDomeLight(SdfPath(), impl_->bridge);

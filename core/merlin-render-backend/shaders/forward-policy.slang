@@ -37,7 +37,7 @@ struct DrawConstants
 #endif
 };
 
-struct ForwardRectLight
+struct ForwardAreaLight
 {
     float4 half_width;
     float4 half_height;
@@ -79,7 +79,7 @@ struct MaterialConstants
     float4 spot_light_inner_angles[2]; // inner radians, packed four per vector
     float4x4 world_to_shadow;
     float4 shadow_parameters; // one-based light slot, texel size in world/depth units
-    ForwardRectLight rect_lights[8];
+    ForwardAreaLight area_lights[8];
 };
 
 static const float kSurfaceDebugGeometricNormal = 1.0f;
@@ -496,42 +496,56 @@ struct ForwardSpecularSurface
 };
 
 [ForceInline]
-void AccumulateForwardRectLight(ForwardRectLight rect, float3 center,
+void AccumulateForwardAreaLight(ForwardAreaLight area, float3 center,
     float3 world_position, float3 normal, float3 color, ForwardSpecularSurface glossy,
     bool has_specular, float alpha_squared, inout float3 light_scale, inout float3 specular)
 {
     float3 to_center = center - world_position;
-    if ((rect.half_width.w == 0.0f && rect.half_height.w == 0.0f) ||
-        dot(to_center, rect.emission_normal.xyz) >= 0.0f)
+    if ((area.half_width.w == 0.0f && area.half_height.w == 0.0f) ||
+        dot(to_center, area.emission_normal.xyz) >= 0.0f)
         return;
 
-    // Tensor-product four-point Gauss-Legendre quadrature, normalized over the
-    // emitter. The packed energy already accounts for world-space area.
+    // Rectangle: tensor-product four-point Gauss-Legendre quadrature.
     const float nodes[4] = {-0.861136312f, -0.339981044f, 0.339981044f, 0.861136312f};
     const float weights[4] = {0.173927423f, 0.326072577f, 0.326072577f, 0.173927423f};
+    // Disk: two Gauss-Legendre nodes in radius squared, with eight azimuthal
+    // samples per ring and a half-step offset on the outer ring.
+    const float2 disk_nodes[16] = {
+        float2(0.459700843f, 0.0f), float2(0.325057584f, 0.325057584f),
+        float2(0.0f, 0.459700843f), float2(-0.325057584f, 0.325057584f),
+        float2(-0.459700843f, 0.0f), float2(-0.325057584f, -0.325057584f),
+        float2(0.0f, -0.459700843f), float2(0.325057584f, -0.325057584f),
+        float2(0.820473239f, 0.339851143f), float2(0.339851143f, 0.820473239f),
+        float2(-0.339851143f, 0.820473239f), float2(-0.820473239f, 0.339851143f),
+        float2(-0.820473239f, -0.339851143f), float2(-0.339851143f, -0.820473239f),
+        float2(0.339851143f, -0.820473239f), float2(0.820473239f, -0.339851143f)};
+    // Both rules integrate a unit average. The packed energy includes world area.
+    bool disk = area.emission_normal.w == 2.0f;
     float diffuse_sum = 0.0f;
     float3 specular_sum = float3(0.0f);
     for (int y = 0; y < 4; ++y)
     {
         for (int x = 0; x < 4; ++x)
         {
-            float3 to_light = to_center + nodes[x] * rect.half_width.xyz +
-                nodes[y] * rect.half_height.xyz;
+            float2 offset = disk ? disk_nodes[y * 4 + x] : float2(nodes[x], nodes[y]);
+            float weight = disk ? 1.0f / 16.0f : weights[x] * weights[y];
+            float3 to_light = to_center + offset.x * area.half_width.xyz +
+                offset.y * area.half_height.xyz;
             float distance_squared = dot(to_light, to_light);
             if (distance_squared <= 0.0f || !isfinite(distance_squared))
                 continue;
             float3 direction = to_light * rsqrt(distance_squared);
-            float emitter_cosine = saturate(-dot(direction, rect.emission_normal.xyz));
-            float solid_angle_weight = emitter_cosine * weights[x] * weights[y] /
+            float emitter_cosine = saturate(-dot(direction, area.emission_normal.xyz));
+            float solid_angle_weight = emitter_cosine * weight /
                 max(distance_squared, 1.0e-6f);
             diffuse_sum += saturate(dot(normal, direction)) * solid_angle_weight;
-            if (has_specular && rect.half_height.w > 0.0f)
+            if (has_specular && area.half_height.w > 0.0f)
                 specular_sum += solid_angle_weight * ForwardSpecular(normal, glossy.view,
                     direction, glossy.f0, glossy.f90, alpha_squared);
         }
     }
-    light_scale += color * (rect.half_width.w * diffuse_sum);
-    specular += color * (rect.half_height.w * specular_sum);
+    light_scale += color * (area.half_width.w * diffuse_sum);
+    specular += color * (area.half_height.w * specular_sum);
 }
 
 // A texture-driven material emits zero on draws without usable UV0.
@@ -685,9 +699,9 @@ float4 ShadeForwardSurface(
                 : material.additional_light_directions[additional];
             float3 color = primary ? material.light_color_alpha_cutoff.rgb
                 : material.additional_light_colors[additional].rgb;
-            if (material.rect_lights[slot].emission_normal.w != 0.0f)
+            if (material.area_lights[slot].emission_normal.w != 0.0f)
             {
-                AccumulateForwardRectLight(material.rect_lights[slot], light.xyz,
+                AccumulateForwardAreaLight(material.area_lights[slot], light.xyz,
                     surface.world_position, normal, color, glossy, has_specular,
                     alpha * alpha, light_scale, specular);
                 continue;

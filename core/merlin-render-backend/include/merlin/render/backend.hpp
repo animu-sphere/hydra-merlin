@@ -21,7 +21,7 @@ namespace merlin::render {
 
 struct GpuScenePackedFrameUpdate;
 
-inline constexpr std::uint32_t kBackendContractVersion = 21;
+inline constexpr std::uint32_t kBackendContractVersion = 22;
 inline constexpr std::uint32_t kRendererSettingsSchemaVersion = 5;
 
 enum class BackendKind { Vulkan,

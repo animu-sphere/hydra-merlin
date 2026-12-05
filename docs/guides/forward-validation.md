@@ -104,12 +104,14 @@ distant light. It checks the Stinson Beach background and verifies that
 The same gate edits a point-mode `SphereLight` through point and spot phases.
 It checks cone softness against the expected center intensity and requires
 exact image recovery after a rejected cone edit or a restored orientation.
-The `environment-area-*.png` captures cover live rectangle width and rotation
-edits, recovery after invalid dimensions, and a textureless dome mixed with
-the rectangle. They verify that dome exposure changes surface lighting and the
-background visibility toggle affects only the background. The native Forward
-output fixtures compare rectangle diffuse shading with a dense numerical
-integral, and cover area normalization, GGX, and unchanged depth and picking.
+The `environment-area-*.png` captures cover live rectangle width, disk radius,
+rotation edits, and recovery after invalid dimensions. The textureless dome
+checks cover mixed lighting, exposure, and independent background visibility.
+The OpenEXR checks compare decoded RGB half and RGBA float panoramas against
+the corresponding Radiance image and exercise missing-asset recovery.
+The native Forward output fixtures compare rectangle and disk diffuse shading
+with dense numerical integrals and check area normalization, GGX, depth and
+picking.
 The `directional-shadow-*.png` captures exercise a live edit of USD
 `inputs:shadow:enable` on an angled red distant light. The receiver loses the
 red contribution in shadow and retains green fill. Moving the caster or
