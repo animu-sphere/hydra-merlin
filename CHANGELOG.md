@@ -13,6 +13,10 @@ after its public API and release process are established.
 - MaterialXGenSlang evaluates Standard Surface image UV placement through
   `place2d`, including both transform orders. Editing placement values reuses
   the generated module and its Vulkan Forward pipeline.
+- MaterialXGenSlang evaluates the opaque metallic-roughness subset of glTF PBR
+  and OpenPBR, including channel extraction for packed textures. Registered
+  Vulkan Forward modules use the evaluated metalness and roughness with the
+  shared Forward lighting policy.
 
 ### Fixed
 

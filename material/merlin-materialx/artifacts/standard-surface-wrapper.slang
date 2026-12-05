@@ -1,4 +1,7 @@
-#include "materialx-standard-surface.slang"
+#ifndef MERLIN_MATERIAL_MODULE
+#define MERLIN_MATERIAL_MODULE "materialx-standard-surface.slang"
+#endif
+#include MERLIN_MATERIAL_MODULE
 
 struct MerlinMaterialXStandardSurfaceTestInput
 {
@@ -14,7 +17,7 @@ float4 merlin_materialx_standard_surface_test_fragment(
     material_inputs.normalWorld = input.normal_world;
     material_inputs.texcoord_0 = input.texcoord_0;
     MaterialResult material = evaluateMaterial(material_inputs);
-    float coverage = material.metalness + material.specular_roughness;
-    coverage += dot(material.shading_normal, float3(0.0f, 0.0f, 0.0f));
-    return float4(material.base_color + coverage * 0.0f, 1.0f);
+    float reflected = dot(material.shading_normal, input.normal_world);
+    return float4(material.base_color,
+        (material.metalness + material.specular_roughness + reflected) / 3.0f);
 }

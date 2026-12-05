@@ -1015,7 +1015,7 @@ void Renderer::Impl::RecordForwardMeshes(VkCommandBuffer command, FrameContext& 
             : frame.material_descriptor_sets[draw.material_index];
         const std::array descriptor_sets{material_set, environment_set};
         vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
-            pipeline_layout, 0, generated_artifact != nullptr ? 1U : 2U,
+            pipeline_layout, 0, static_cast<std::uint32_t>(descriptor_sets.size()),
             descriptor_sets.data(), 0, nullptr);
       }
       if (use_gpu_scene) {

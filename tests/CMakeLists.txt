@@ -412,6 +412,10 @@ if(TARGET Merlin::MaterialX)
       "${CMAKE_CURRENT_BINARY_DIR}/materialx-prototype.slang"
       "${_merlin_materialx_artifact_source_dir}/standard-surface.mtlx"
       "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface.slang"
+      "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/gltf-pbr.mtlx"
+      "${CMAKE_CURRENT_BINARY_DIR}/materialx-gltf-pbr.slang"
+      "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/open-pbr.mtlx"
+      "${CMAKE_CURRENT_BINARY_DIR}/materialx-open-pbr.slang"
   )
   set_tests_properties(merlin-materialx-compiler PROPERTIES
     LABELS "materials;materialx;shader"
@@ -473,31 +477,6 @@ if(TARGET Merlin::MaterialX)
         FIXTURES_REQUIRED merlin-materialx-generated-module
         FIXTURES_SETUP merlin-materialx-vulkan-forward-artifact
       )
-      add_test(
-        NAME merlin-materialx-standard-surface-vulkan-forward-compile
-        COMMAND "${MERLIN_MATERIALX_TEST_SLANGC}"
-          "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/vulkan-forward-standard-surface-wrapper.slang"
-          -I "${CMAKE_CURRENT_BINARY_DIR}"
-          -I "${PROJECT_SOURCE_DIR}/backend/merlin-vulkan/shaders"
-          -entry merlin_materialx_standard_surface_forward_fragment
-          -stage fragment
-          -target spirv
-          -profile sm_6_6
-          -capability spirv_1_5
-          -fvk-use-entrypoint-name
-          -matrix-layout-column-major
-          -O2
-          -warnings-as-errors all
-          -reflection-json
-            "${MERLIN_MATERIALX_STANDARD_SURFACE_FORWARD_SPV}.reflection.json"
-          -o "${MERLIN_MATERIALX_STANDARD_SURFACE_FORWARD_SPV}"
-      )
-      set_tests_properties(
-        merlin-materialx-standard-surface-vulkan-forward-compile PROPERTIES
-        LABELS "materials;materialx;shader;spirv;vulkan;standard-surface"
-        FIXTURES_REQUIRED merlin-materialx-generated-module
-        FIXTURES_SETUP merlin-materialx-vulkan-forward-artifact
-      )
     endif()
 
     add_test(
@@ -522,55 +501,61 @@ if(TARGET Merlin::MaterialX)
       FIXTURES_SETUP merlin-materialx-target-artifacts
     )
 
-    add_test(
-      NAME merlin-materialx-standard-surface-spirv-compile
-      COMMAND "${MERLIN_MATERIALX_TEST_SLANGC}"
-        "${_merlin_materialx_artifact_source_dir}/standard-surface-wrapper.slang"
-        -I "${CMAKE_CURRENT_BINARY_DIR}"
-        -entry merlin_materialx_standard_surface_test_fragment
-        -stage fragment
-        -target spirv
-        -profile sm_6_6
-        -capability spirv_1_5
-        -matrix-layout-column-major
-        -O2
-        -warnings-as-errors all
-        -reflection-json
-          "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface.spv.reflection.json"
-        -o "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface.spv"
-    )
-    set_tests_properties(
-      merlin-materialx-standard-surface-spirv-compile PROPERTIES
-      LABELS "materials;materialx;shader;spirv;standard-surface"
-      FIXTURES_REQUIRED merlin-materialx-generated-module
-      FIXTURES_SETUP merlin-materialx-target-artifacts
-    )
+    foreach(surface IN ITEMS standard-surface gltf-pbr open-pbr)
+      foreach(target IN ITEMS spirv metal)
+        if(target STREQUAL "spirv")
+          set(extension spv)
+          set(profile sm_6_6 -capability spirv_1_5)
+        else()
+          set(extension metal)
+          set(profile metallib_2_4)
+        endif()
+        set(artifact "${CMAKE_CURRENT_BINARY_DIR}/materialx-${surface}.${extension}")
+        add_test(NAME merlin-materialx-${surface}-${target}-compile
+          COMMAND "${MERLIN_MATERIALX_TEST_SLANGC}"
+            "${_merlin_materialx_artifact_source_dir}/standard-surface-wrapper.slang"
+            "-DMERLIN_MATERIAL_MODULE=\"materialx-${surface}.slang\""
+            -I "${CMAKE_CURRENT_BINARY_DIR}"
+            -entry merlin_materialx_standard_surface_test_fragment
+            -stage fragment
+            -target ${target}
+            -profile ${profile}
+            -matrix-layout-column-major
+            -O2
+            -warnings-as-errors all
+            -reflection-json "${artifact}.reflection.json"
+            -o "${artifact}")
+        set_tests_properties(merlin-materialx-${surface}-${target}-compile PROPERTIES
+          LABELS "materials;materialx;shader;${target};${surface}"
+          FIXTURES_REQUIRED merlin-materialx-generated-module
+          FIXTURES_SETUP merlin-materialx-target-artifacts)
+      endforeach()
+      if(TARGET Merlin::Vulkan)
+        set(artifact "${CMAKE_CURRENT_BINARY_DIR}/materialx-forward-${surface}.spv")
+        add_test(NAME merlin-materialx-${surface}-vulkan-forward-compile
+          COMMAND "${MERLIN_MATERIALX_TEST_SLANGC}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/vulkan-forward-standard-surface-wrapper.slang"
+            "-DMERLIN_MATERIAL_MODULE=\"materialx-${surface}.slang\""
+            -I "${CMAKE_CURRENT_BINARY_DIR}"
+            -I "${PROJECT_SOURCE_DIR}/backend/merlin-vulkan/shaders"
+            -entry merlin_materialx_standard_surface_forward_fragment
+            -stage fragment
+            -target spirv
+            -profile sm_6_6
+            -capability spirv_1_5
+            -fvk-use-entrypoint-name
+            -matrix-layout-column-major
+            -O2
+            -warnings-as-errors all
+            -reflection-json "${artifact}.reflection.json"
+            -o "${artifact}")
+        set_tests_properties(merlin-materialx-${surface}-vulkan-forward-compile PROPERTIES
+          LABELS "materials;materialx;shader;spirv;vulkan;${surface}"
+          FIXTURES_REQUIRED merlin-materialx-generated-module
+          FIXTURES_SETUP merlin-materialx-vulkan-forward-artifact)
+      endif()
+    endforeach()
 
-    add_test(
-      NAME merlin-materialx-standard-surface-metal-compile
-      COMMAND "${MERLIN_MATERIALX_TEST_SLANGC}"
-        "${_merlin_materialx_artifact_source_dir}/standard-surface-wrapper.slang"
-        -I "${CMAKE_CURRENT_BINARY_DIR}"
-        -entry merlin_materialx_standard_surface_test_fragment
-        -stage fragment
-        -target metal
-        -profile metallib_2_4
-        -matrix-layout-column-major
-        -O2
-        -warnings-as-errors all
-        -reflection-json
-          "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface.metal.reflection.json"
-        -o "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface.metal"
-    )
-    set_tests_properties(
-      merlin-materialx-standard-surface-metal-compile PROPERTIES
-      LABELS "materials;materialx;metal;shader;standard-surface"
-      FIXTURES_REQUIRED merlin-materialx-generated-module
-      FIXTURES_SETUP merlin-materialx-target-artifacts
-    )
-
-    # The reflection each of those four compiles emitted, checked back against
-    # the module they were all built from.
     add_executable(merlin-material-target-reflection-tests
       material_target_reflection_test.cpp
     )
@@ -587,6 +572,12 @@ if(TARGET Merlin::MaterialX)
         "${CMAKE_CURRENT_BINARY_DIR}/materialx-prototype.metal.reflection.json"
         "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface.spv.reflection.json"
         "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface.metal.reflection.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/gltf-pbr.mtlx"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-gltf-pbr.spv.reflection.json"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-gltf-pbr.metal.reflection.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/open-pbr.mtlx"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-open-pbr.spv.reflection.json"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-open-pbr.metal.reflection.json"
     )
     set_tests_properties(merlin-material-target-reflection PROPERTIES
       LABELS "materials;materialx;abi;shader;spirv;metal"
@@ -771,6 +762,10 @@ if(TARGET merlin-headless)
         "${MERLIN_MATERIALX_STANDARD_SURFACE_FORWARD_SPV}"
         "${PROJECT_SOURCE_DIR}/backend/merlin-vulkan/assets/environment.hdr"
         "${CMAKE_CURRENT_BINARY_DIR}/forward-images-generated"
+        "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/gltf-pbr.mtlx"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-forward-gltf-pbr.spv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/open-pbr.mtlx"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-forward-open-pbr.spv"
     )
     set_tests_properties(merlin-vulkan-generated-material PROPERTIES
       LABELS "gpu;materials;materialx;vulkan"
@@ -958,6 +953,7 @@ add_test(
     "-DMERLIN_SHADER_ARTIFACT_SCHEMA_VERSION=${MERLIN_SHADER_ARTIFACT_SCHEMA_VERSION}"
     "-DMERLIN_EXPECTED_MATERIALX=${MERLIN_ENABLE_MATERIALX}"
     "-DMERLIN_EXPECTED_MATERIALX_ARTIFACTS=${MERLIN_MATERIALX_ARTIFACTS_ENABLED}"
+    "-DMERLIN_MATERIALX_DATA_ROOT=${_merlin_materialx_data_root}"
     "-DMERLIN_EXPECTED_METAL=${MERLIN_ENABLE_METAL}"
     "-DMERLIN_EXPECTED_VERSION=${PROJECT_VERSION}"
     "-DMERLIN_GENERATOR=${CMAKE_GENERATOR}"

@@ -350,8 +350,15 @@ if(MERLIN_EXPECTED_MATERIALX)
     set(_materialx_consumer_executable
         "${_materialx_consumer_build_dir}/${MERLIN_CONFIG}/merlin-materialx-install-consumer${CMAKE_EXECUTABLE_SUFFIX}")
   endif()
+  set(_materialx_data_root "${_stage_dir}")
+  if(NOT EXISTS "${_stage_dir}/libraries/bxdf")
+    set(_materialx_data_root "${MERLIN_MATERIALX_DATA_ROOT}")
+  endif()
   execute_process(
     COMMAND "${_materialx_consumer_executable}"
+            "${_materialx_data_root}"
+            "${MERLIN_SOURCE_DIR}/tests/data/materialx/gltf-pbr.mtlx"
+            "${MERLIN_SOURCE_DIR}/tests/data/materialx/open-pbr.mtlx"
     RESULT_VARIABLE _materialx_run_result
   )
   if(NOT _materialx_run_result EQUAL 0)

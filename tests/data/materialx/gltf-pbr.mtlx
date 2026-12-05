@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <texcoord name="uv" type="vector2" />
+  <image name="albedo" type="color3">
+    <input name="file" type="filename" value="checker.png" />
+    <input name="texcoord" type="vector2" nodename="uv" />
+  </image>
+  <image name="metallic_roughness" type="color3">
+    <input name="file" type="filename" value="metallic-roughness.png" />
+    <input name="texcoord" type="vector2" nodename="uv" />
+  </image>
+  <extract name="metallic_channel" type="float">
+    <input name="in" type="color3" nodename="metallic_roughness" />
+    <input name="index" type="integer" value="2" />
+  </extract>
+  <extract name="roughness_channel" type="float">
+    <input name="in" type="color3" nodename="metallic_roughness" />
+    <input name="index" type="integer" value="1" />
+  </extract>
+  <multiply name="tinted_albedo" type="color3">
+    <input name="in1" type="color3" nodename="albedo" />
+    <input name="in2" type="color3" value="0.8, 0.6, 0.4" />
+  </multiply>
+  <gltf_pbr name="surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="tinted_albedo" />
+    <input name="metallic" type="float" nodename="metallic_channel" />
+    <input name="roughness" type="float" nodename="roughness_channel" />
+    <input name="alpha_mode" type="integer" value="0" />
+  </gltf_pbr>
+  <surfacematerial name="material" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface" />
+  </surfacematerial>
+</materialx>
