@@ -359,6 +359,7 @@ if(MERLIN_EXPECTED_MATERIALX)
             "${_materialx_data_root}"
             "${MERLIN_SOURCE_DIR}/tests/data/materialx/gltf-pbr.mtlx"
             "${MERLIN_SOURCE_DIR}/tests/data/materialx/open-pbr.mtlx"
+            "${MERLIN_SOURCE_DIR}/tests/data/materialx/standard-surface-normalmap.mtlx"
     RESULT_VARIABLE _materialx_run_result
   )
   if(NOT _materialx_run_result EQUAL 0)

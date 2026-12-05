@@ -121,14 +121,94 @@ void VerifyPbrSurface(const char* document_path, const char* output_path,
   assert(output);
 }
 
+void VerifyNormalMap(const char* document_path, const char* output_path,
+    const char* data_root) {
+  using merlin::MaterialInputRequirement;
+  const auto document = ReadFile(document_path);
+  merlin::materialx::CompileOptions options;
+  options.library_search_paths.emplace_back(data_root);
+  const auto compile = [&](std::string_view xml) {
+    return merlin::materialx::CompileMaterialFunction(xml, options);
+  };
+  const auto material = compile(document);
+  for (const auto& diagnostic : material.diagnostics) {
+    std::cerr << diagnostic.element_path << ": " << diagnostic.message << '\n';
+  }
+  assert(material && material.diagnostics.empty());
+  assert(material.module->logical_module.requirements.inputs ==
+      (MaterialInputRequirement::NormalWorld | MaterialInputRequirement::Texcoord0 |
+       MaterialInputRequirement::TangentFrame));
+  assert(material.module->source.find("vd.tangentWorld") != std::string::npos);
+  assert(material.module->source.find("vd.bitangentWorld") != std::string::npos);
+  const auto surface_begin = document.find("<standard_surface ");
+  const auto material_begin = document.find("<surfacematerial ");
+  const auto with_surface = [&](std::string_view surface) {
+    return document.substr(0, surface_begin) + std::string(surface) +
+        document.substr(material_begin);
+  };
+  for (const auto* surface : {
+           R"(<gltf_pbr name="surface" type="surfaceshader">
+                <input name="normal" type="vector3" nodename="mapped_normal" />
+              </gltf_pbr>)",
+           R"(<open_pbr_surface name="surface" type="surfaceshader">
+                <input name="geometry_normal" type="vector3" nodename="mapped_normal" />
+              </open_pbr_surface>)"}) {
+    const auto compiled = compile(with_surface(surface));
+    assert(compiled && compiled.module->logical_module.requirements.inputs ==
+        material.module->logical_module.requirements.inputs);
+  }
+  constexpr std::string_view scale = R"(name="scale" type="vector2" value="1.0, 1.0")";
+  const auto scale_input = document.find(scale);
+  assert(scale_input != std::string::npos);
+  auto edited_document = document;
+  edited_document.replace(scale_input, scale.size(),
+      R"(name="scale" type="vector2" value="0.25, 1.0")");
+  const auto edited = compile(edited_document);
+  assert(edited && edited.module->module_key == material.module->module_key);
+  assert(edited.module->instance_key != material.module->instance_key);
+  assert(edited.module->resource_key == material.module->resource_key);
+
+  edited_document = document;
+  edited_document.replace(scale_input, scale.size(),
+      R"(name="scale" type="float" value="1.0")");
+  const auto scalar_scale = compile(edited_document);
+  assert(scalar_scale && scalar_scale.module->module_key != material.module->module_key);
+
+  edited_document = document;
+  edited_document.insert(edited_document.find("</normalmap>"),
+      R"(<input name="tangent" type="vector3" value="1.0, 0.0, 0.0" />)");
+  const auto custom_frame = compile(edited_document);
+  assert(!custom_frame);
+  const auto& tangent_diagnostic =
+      FindDiagnostic(custom_frame, merlin::materialx::DiagnosticCode::UnsupportedInput);
+  assert(tangent_diagnostic.node_category == "normalmap" &&
+      tangent_diagnostic.input_name == "tangent");
+
+  edited_document = document;
+  const auto node_begin = edited_document.find("<normalmap ");
+  const auto node_end = edited_document.find("</normalmap>") +
+      std::string_view("</normalmap>").size();
+  edited_document.replace(node_begin, node_end - node_begin,
+      R"(<bump name="mapped_normal" type="vector3" />)");
+  const auto bump = compile(edited_document);
+  assert(!bump);
+  assert(FindDiagnostic(bump, merlin::materialx::DiagnosticCode::UnsupportedNode)
+             .node_category == "bump");
+
+  std::ofstream output(output_path, std::ios::binary);
+  output << material.module->source;
+  assert(output);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-  assert(argc == 10);
+  assert(argc == 12);
   VerifyPbrSurface(argv[6], argv[7], argv[2], "gltf_pbr",
       "value=\"0\"", "value=\"1\"", "alpha_mode", 2);
   VerifyPbrSurface(argv[8], argv[9], argv[2], "open_pbr_surface",
       "value=\"0.0\"", "value=\"0.5\"", "coat_weight", 1);
+  VerifyNormalMap(argv[10], argv[11], argv[2]);
   const auto document = ReadFile(argv[1]);
   merlin::materialx::CompileOptions options;
   options.renderable_path = "NG_prototype/out";

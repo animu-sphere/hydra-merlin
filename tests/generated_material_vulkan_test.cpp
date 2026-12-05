@@ -6,6 +6,7 @@
 #include <merlin/materialx/compiler.hpp>
 #include <merlin/vulkan/renderer.hpp>
 #include "forward_image_fixture.hpp"
+#include "surface_geometry_fixture.hpp"
 
 #include <algorithm>
 #include <array>
@@ -50,6 +51,16 @@ void Require(bool condition, const char* message) {
   if (!condition) {
     throw std::runtime_error(message);
   }
+}
+
+bool MatchingForwardImages(const merlin::vulkan::RenderResult& actual,
+    const merlin::vulkan::RenderResult& expected) {
+  return actual.depth.pixels == expected.depth.pixels &&
+         actual.prim_id.pixels == expected.prim_id.pixels &&
+         actual.instance_id.pixels == expected.instance_id.pixels &&
+         std::equal(actual.color.pixels.begin(), actual.color.pixels.end(),
+             expected.color.pixels.begin(), expected.color.pixels.end(),
+             [](auto channel, auto wanted) { return Near(channel, wanted); });
 }
 
 enum class PbrSurface { Gltf, OpenPbr };
@@ -165,14 +176,7 @@ void VerifyPbrForward(merlin::vulkan::Renderer& renderer,
         "PBR surface did not execute the generated Vulkan pipeline");
     world.UpdateMaterial(material, reference);
     const auto expected = render();
-    Require(result.depth.pixels == expected.depth.pixels &&
-                result.prim_id.pixels == expected.prim_id.pixels &&
-                result.instance_id.pixels == expected.instance_id.pixels &&
-                result.color.pixels.size() == expected.color.pixels.size() &&
-                std::equal(result.color.pixels.begin(), result.color.pixels.end(),
-                    expected.color.pixels.begin(), [](auto actual, auto wanted) {
-                      return Near(actual, wanted);
-                    }),
+    Require(MatchingForwardImages(result, expected),
         "generated PBR surface disagrees with handwritten Forward");
     world.UpdateMaterial(material, generated);
   };
@@ -203,14 +207,198 @@ void VerifyPbrForward(merlin::vulkan::Renderer& renderer,
   compare(changed);
 }
 
+merlin::vulkan::GeneratedMaterialArtifact NormalMapArtifact(
+    const merlin::materialx::MaterialFunctionModule& module, const char* path) {
+  using Type = merlin::MaterialValueType;
+  merlin::vulkan::GeneratedMaterialArtifact artifact;
+  artifact.module_key = module.module_key;
+  artifact.fragment = path;
+  artifact.fragment_entry_point = "merlin_materialx_standard_surface_forward_fragment";
+  artifact.reflection = {"spirv", {artifact.fragment_entry_point},
+      module.logical_module.parameters, module.logical_module.resources};
+  // Offsets and bindings from the Vulkan Forward fixture reflection.
+  artifact.parameter_buffer_size = 112;
+  artifact.parameter_bindings = {
+      {"base", Type::Float, 1, 0, 0},
+      {"base_color", Type::Float3, 1, 16, 0},
+      {"metalness", Type::Float, 1, 28, 0},
+      {"specular_roughness", Type::Float, 1, 32, 0},
+      {"uv_index", Type::Integer, 1, 36, 0},
+      {"normal_texture_layer", Type::Integer, 1, 40, 0},
+      {"normal_texture_default", Type::Float3, 1, 48, 0},
+      {"normal_texture_uaddressmode", Type::Integer, 1, 60, 0},
+      {"normal_texture_vaddressmode", Type::Integer, 1, 64, 0},
+      {"normal_texture_filtertype", Type::Integer, 1, 68, 0},
+      {"normal_texture_framerange", Type::Integer, 1, 72, 0},
+      {"normal_texture_frameoffset", Type::Integer, 1, 76, 0},
+      {"normal_texture_frameendaction", Type::Integer, 1, 80, 0},
+      {"normal_texture_uv_scale", Type::Float2, 1, 88, 0},
+      {"normal_texture_uv_offset", Type::Float2, 1, 96, 0},
+      {"mapped_normal_scale", Type::Float2, 1, 104, 0},
+  };
+  artifact.resource_bindings = {
+      {"normal_texture_file", Type::CombinedTextureSampler, 1, 1, 2},
+  };
+  return artifact;
+}
+
+void VerifyNormalMapForward(merlin::vulkan::Renderer& renderer,
+    const merlin::vulkan::ShaderPaths& shaders,
+    const merlin::materialx::MaterialFunctionModule& module) {
+  auto cases = merlin::tests::surface_fixture::Cases();
+  auto degenerate = *std::ranges::find(cases, "normal-map-generated",
+      &merlin::tests::surface_fixture::Case::name);
+  degenerate.name = "normal-map-degenerate-texcoords";
+  degenerate.mesh.texcoords.assign(degenerate.mesh.positions.size(), {0.25F, 0.25F});
+  cases.push_back(std::move(degenerate));
+  for (const auto& test : cases) {
+    if (!test.normal_map) {
+      continue;
+    }
+    const auto& map = *test.normal_map;
+    merlin::RenderWorld world;
+    merlin::extraction::SceneExtractor extractor;
+    merlin::TextureDescriptor texture;
+    texture.width = texture.height = 1;
+    texture.format = merlin::TextureFormat::Rgba8Unorm;
+    texture.pixels.assign(map.texel.begin(), map.texel.end());
+    const auto texture_handle = world.CreateTexture(texture);
+    const auto sampler = world.CreateSampler({});
+    merlin::MaterialDescriptor generated;
+    generated.features = merlin::MaterialFeature::DirectionalLight |
+        merlin::MaterialFeature::ForwardSpecular;
+    generated.double_sided = test.material_double_sided;
+    generated.parameters.base_color = {0.8F, 0.6F, 0.4F, 1.0F};
+    generated.parameters.roughness = 0.4F;
+    generated.parameters.normal_scale = map.scale;
+    auto reference = generated;
+    reference.features |= merlin::MaterialFeature::NormalTexture;
+    reference.normal_texture = merlin::TextureBinding{texture_handle, sampler, 0};
+    reference.parameters.normal_flip_green = map.flip_green;
+    generated.module = module.logical_module;
+    generated.generated_parameters = module.parameter_defaults;
+    generated.generated_resources = {module.resource_key,
+        {{"normal_texture_file", merlin::MaterialValueType::CombinedTextureSampler,
+            {{texture_handle, sampler}}}}};
+    auto scale = std::ranges::find(generated.generated_parameters.entries,
+        "mapped_normal_scale", &merlin::MaterialParameterValueEntry::name);
+    Require(scale != generated.generated_parameters.entries.end(),
+        "normalmap scale is missing from the generated parameters");
+    const merlin::Vec2 authored_scale{map.scale, map.flip_green ? -map.scale : map.scale};
+    scale->values.at(0) = authored_scale;
+    const auto material = world.CreateMaterial(generated);
+    merlin::InstanceDescriptor instance;
+    instance.mesh = world.CreateMesh(test.mesh);
+    instance.material = material;
+    instance.transform = test.transform;
+    world.CreateInstance(instance);
+    extractor.SetActiveCamera(world.CreateCamera({}));
+    merlin::LightDescriptor light;
+    light.intensity = 0.6F;
+    world.CreateLight(light);
+    merlin::vulkan::RenderRequest request;
+    request.width = request.height = 64;
+    request.shaders = shaders;
+    request.products = {{merlin::Aov::Color, true}, {merlin::Aov::Depth, true},
+        {merlin::Aov::PrimId, true}, {merlin::Aov::InstanceId, true}};
+    const auto render = [&](merlin::render::DebugView view) {
+      extractor.Apply(world, world.Commit());
+      request.snapshot = extractor.snapshot();
+      request.debug_view = view;
+      return renderer.Resolve(renderer.Submit(request));
+    };
+    const auto compare = [&](const merlin::vulkan::RenderResult& result,
+                             merlin::render::DebugView view) {
+      const bool has_uv0 = !test.mesh.texcoords.empty();
+      Require(result.counters.generated_material_draw_count == (has_uv0 ? 1U : 0U) &&
+                  result.counters.generated_material_fallback_count == (has_uv0 ? 0U : 1U),
+          "normalmap selected the wrong Forward path");
+      if (has_uv0) {
+        Require(result.material_diagnostics.empty(), "normalmap emitted an unexpected diagnostic");
+      } else {
+        Require(result.material_diagnostics.size() == 1 &&
+                    result.material_diagnostics.front().context.input_name == "texcoord_0",
+            "missing normalmap UV0 had no diagnostic");
+      }
+      world.UpdateMaterial(material, reference);
+      const auto expected = render(view);
+      const auto& sample = test.samples.front();
+      const auto pixel = sample.row * request.width + sample.column;
+      if (!(expected.depth.pixels.at(pixel) < 1.0F) ||
+          !MatchingForwardImages(result, expected)) {
+        throw std::runtime_error("generated normalmap differs from handwritten Forward: " +
+            test.name);
+      }
+      world.UpdateMaterial(material, generated);
+    };
+    const auto view = merlin::render::DebugView::Normal;
+    const auto first = render(view);
+    if (test.name != "normal-map-generated") {
+      compare(first, view);
+      compare(render(merlin::render::DebugView::None), merlin::render::DebugView::None);
+      continue;
+    }
+
+    for (std::uint32_t frame = 0; frame < renderer.statistics().frame_context_count; ++frame) {
+      (void)render(view);
+    }
+    std::array<std::uint64_t, 9> backend_times{};
+    std::array<std::uint64_t, 9> gpu_times{};
+    for (std::size_t index = 0; index < backend_times.size(); ++index) {
+      const auto warmed = render(view);
+      Require(warmed.color.pixels == first.color.pixels &&
+                  warmed.counters.pipeline_creation_count == 0,
+          "repeated normalmap draw changed or recreated its pipeline");
+      backend_times[index] = warmed.cpu_timings.backend_total_ns;
+      gpu_times[index] = warmed.cpu_timings.gpu_execution_ns;
+    }
+    std::ranges::sort(backend_times);
+    std::ranges::sort(gpu_times);
+    std::cout << "normalmap Forward (64x64, color/depth/ID readback): "
+              << "first_backend_ns=" << first.cpu_timings.backend_total_ns
+              << " warm_median_backend_ns=" << backend_times[backend_times.size() / 2]
+              << " first_gpu_ns=" << first.cpu_timings.gpu_execution_ns
+              << " warm_median_gpu_ns=" << gpu_times[gpu_times.size() / 2] << '\n';
+    compare(first, view);
+    compare(render(merlin::render::DebugView::None), merlin::render::DebugView::None);
+
+    scale->values.at(0) = merlin::Vec2{0.5F, 0.5F};
+    generated.generated_parameters.key = "sha256:edited-normal-scale";
+    reference.parameters.normal_scale = 0.5F;
+    world.UpdateMaterial(material, generated, merlin::ChangeAspect::MaterialParameters);
+    const auto scaled = render(view);
+    Require(scaled.color.pixels != first.color.pixels &&
+                scaled.counters.pipeline_creation_count == 0,
+        "normalmap scale edit did not change the result on the cached pipeline");
+    compare(scaled, view);
+    texture.pixels = {100, 165, 240, 255};
+    world.UpdateTexture(texture_handle, texture);
+    const auto changed_texture = render(view);
+    Require(changed_texture.color.pixels != scaled.color.pixels &&
+                changed_texture.counters.pipeline_creation_count == 0,
+        "normalmap texture edit did not change the result on the cached pipeline");
+    compare(changed_texture, view);
+    texture.pixels.assign(map.texel.begin(), map.texel.end());
+    world.UpdateTexture(texture_handle, texture);
+    scale->values.at(0) = authored_scale;
+    generated.generated_parameters.key = module.instance_key;
+    world.UpdateMaterial(material, generated, merlin::ChangeAspect::MaterialParameters);
+    const auto restored = render(view);
+    Require(restored.color.pixels == first.color.pixels &&
+                restored.counters.pipeline_creation_count == 0,
+        "restoring normalmap inputs did not recover the original image");
+  }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 13) {
+  if (argc != 15) {
     std::cerr << "usage: generated_material_vulkan_test "
                  "SHADER_DIR DOCUMENT DATA_ROOT ARTIFACT_SPV "
                  "STANDARD_DOCUMENT STANDARD_ARTIFACT_SPV ENVIRONMENT IMAGE_DIR "
-                 "GLTF_DOCUMENT GLTF_SPV OPENPBR_DOCUMENT OPENPBR_SPV\n";
+                 "GLTF_DOCUMENT GLTF_SPV OPENPBR_DOCUMENT OPENPBR_SPV "
+                 "NORMALMAP_DOCUMENT NORMALMAP_SPV\n";
     return 1;
   }
 
@@ -237,6 +425,9 @@ int main(int argc, char** argv) {
   pbr_options.source_document = "open-pbr.mtlx";
   const auto open_pbr = merlin::materialx::CompileMaterialFunction(ReadFile(argv[11]), pbr_options);
   Require(gltf && open_pbr, "PBR fixture compilation failed");
+  pbr_options.source_document = "standard-surface-normalmap.mtlx";
+  const auto normal_map = merlin::materialx::CompileMaterialFunction(ReadFile(argv[13]), pbr_options);
+  Require(static_cast<bool>(normal_map), "normalmap fixture compilation failed");
 
   merlin::vulkan::GeneratedMaterialArtifact artifact;
   artifact.module_key = compiled.module->module_key;
@@ -305,6 +496,8 @@ int main(int argc, char** argv) {
       PbrArtifact(PbrSurface::Gltf, *gltf.module, argv[10]));
   renderer_options.generated_material_artifacts.push_back(
       PbrArtifact(PbrSurface::OpenPbr, *open_pbr.module, argv[12]));
+  renderer_options.generated_material_artifacts.push_back(
+      NormalMapArtifact(*normal_map.module, argv[14]));
   std::optional<merlin::vulkan::Renderer> renderer;
   try {
     renderer.emplace(std::move(renderer_options));
@@ -646,6 +839,12 @@ int main(int argc, char** argv) {
       std::filesystem::path(argv[8]) / "white");
   VerifyPbrForward(*renderer, shaders, mesh, *gltf.module, PbrSurface::Gltf);
   VerifyPbrForward(*renderer, shaders, mesh, *open_pbr.module, PbrSurface::OpenPbr);
+  try {
+    VerifyNormalMapForward(*renderer, shaders, *normal_map.module);
+  } catch (const std::exception& error) {
+    std::cerr << "generated normalmap Forward: " << error.what() << '\n';
+    return 1;
+  }
   assert(renderer->statistics().validation_messages == 0);
   return 0;
 }

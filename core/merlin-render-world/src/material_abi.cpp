@@ -28,12 +28,13 @@ constexpr std::array<MaterialResultField, 4> kResultFields{
     MaterialResultField::SpecularRoughness,
     MaterialResultField::ShadingNormal};
 
-constexpr std::array<MaterialInputRequirement, 5> kInputRequirements{
+constexpr std::array<MaterialInputRequirement, 6> kInputRequirements{
     MaterialInputRequirement::PositionObject,
     MaterialInputRequirement::PositionWorld,
     MaterialInputRequirement::NormalObject,
     MaterialInputRequirement::NormalWorld,
-    MaterialInputRequirement::Texcoord0};
+    MaterialInputRequirement::Texcoord0,
+    MaterialInputRequirement::TangentFrame};
 
 template <typename Flag, std::size_t Count>
 constexpr Flag FoldFlags(const std::array<Flag, Count>& flags) noexcept {
@@ -437,6 +438,8 @@ std::string_view MaterialInputRequirementName(
     return "normal-world";
   case MaterialInputRequirement::Texcoord0:
     return "texcoord-0";
+  case MaterialInputRequirement::TangentFrame:
+    return "tangent-frame";
   }
   return "unknown";
 }

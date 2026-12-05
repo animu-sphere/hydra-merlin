@@ -22,6 +22,10 @@ ForwardFragmentOutput merlin_materialx_standard_surface_forward_fragment(
     MaterialInputs material_inputs = {};
     material_inputs.normalWorld = surface.shading_normal_base;
     material_inputs.texcoord_0 = input.texture_coordinate;
+#if defined(MERLIN_MATERIAL_INPUT_TANGENT_FRAME)
+    material_inputs.tangentWorld = surface.tangent.xyz;
+    material_inputs.bitangentWorld = surface.bitangent;
+#endif
     MaterialResult material = evaluateMaterial(material_inputs);
     surface.shading_normal =
         ResolveShadingNormal(surface, material.shading_normal);

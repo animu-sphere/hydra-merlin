@@ -13,6 +13,7 @@
 #include <MaterialXGenHw/HwConstants.h>
 #include <MaterialXGenShader/GenContext.h>
 #include <MaterialXGenShader/Shader.h>
+#include <MaterialXGenShader/ShaderNodeImpl.h>
 #include <MaterialXGenShader/Util.h>
 #include <MaterialXGenSlang/SlangShaderGenerator.h>
 
@@ -69,6 +70,61 @@ constexpr SurfaceInputs kSurfaceInputs[] = {
         "base_metalness", "specular_roughness", "geometry_normal"},
 };
 
+constexpr std::string_view kNormalMapFloat = "ND_normalmap_float";
+constexpr std::string_view kNormalMapVector2 = "ND_normalmap_vector2";
+
+bool IsNormalMapDefinition(std::string_view name) {
+  return name == kNormalMapFloat || name == kNormalMapVector2;
+}
+
+// The pinned MaterialX library declares normalmap and its geometry defaults.
+// Supply its Slang implementation while reusing those input connections.
+class NormalMapNode final : public mx::ShaderNodeImpl {
+public:
+  NormalMapNode() {
+    _name = "merlin_normalmap";
+    _hash = std::hash<std::string>{}(_name);
+  }
+
+  void emitFunctionDefinition(const mx::ShaderNode&, mx::GenContext& context,
+      mx::ShaderStage& stage) const override {
+    context.getShaderGenerator().emitBlock(R"(
+float3 merlin_normalmap(float3 value, float2 scale, float3 normal,
+                        float3 tangent, float3 bitangent)
+{
+    if (dot(tangent, tangent) == 0.0f || dot(bitangent, bitangent) == 0.0f)
+        return normal;
+    float3 decoded = dot(value, value) == 0.0f
+        ? float3(0.0f, 0.0f, 1.0f)
+        : value * 2.0f - 1.0f;
+    float3 candidate = tangent * (decoded.x * scale.x) +
+        bitangent * (decoded.y * scale.y) + normal * decoded.z;
+    float length_squared = dot(candidate, candidate);
+    return length_squared > 1.0e-20f && length_squared < 1.0e30f
+        ? candidate * rsqrt(length_squared)
+        : normal;
+}
+)", {}, context, stage);
+  }
+
+  void emitFunctionCall(const mx::ShaderNode& node, mx::GenContext& context,
+      mx::ShaderStage& stage) const override {
+    const auto& generator = context.getShaderGenerator();
+    const auto input = [&](const char* name) {
+      return generator.getUpstreamResult(node.getInput(name), context);
+    };
+    generator.emitLineBegin(stage);
+    generator.emitOutput(node.getOutput(), true, false, context, stage);
+    // The renderer supplies unit axes, or zero axes when a frame cannot be
+    // built. Read them before the library's geometry nodes normalize them.
+    generator.emitString(" = " + _name + "(" + input("in") + ", float2(" +
+            input("scale") + "), " + input("normal") +
+            ", vd.tangentWorld, vd.bitangentWorld)",
+        stage);
+    generator.emitLineEnd(stage);
+  }
+};
+
 class MaterialFunctionGenerator final : public mx::SlangShaderGenerator {
 public:
   explicit MaterialFunctionGenerator(const SurfaceInputs* surface)
@@ -83,6 +139,14 @@ public:
   [[nodiscard]] bool emittedUniform(std::string_view variable) const {
     return !surface_ ||
            emitted_uniforms_.contains(std::string(variable));
+  }
+
+  mx::ShaderNodeImplPtr getImplementation(const mx::NodeDef& definition,
+      mx::GenContext& context) const override {
+    if (surface_ && IsNormalMapDefinition(definition.getName())) {
+      return std::make_shared<NormalMapNode>();
+    }
+    return mx::SlangShaderGenerator::getImplementation(definition, context);
   }
 
 protected:
@@ -610,6 +674,9 @@ std::optional<LogicalModuleError> PopulateLogicalModule(
           DiagnosticCode::UnsupportedInput, input.variable,
           "Unsupported normal input semantic '" + input.variable + "'"};
     }
+    if (input.variable == "tangentWorld" || input.variable == "bitangentWorld") {
+      logical.requirements.inputs |= MaterialInputRequirement::TangentFrame;
+    }
     if (semantic.find("positionworld") != std::string::npos) {
       logical.requirements.inputs |= MaterialInputRequirement::PositionWorld;
     } else if (semantic.find("positionobject") != std::string::npos) {
@@ -692,14 +759,16 @@ std::string MakeStateIdentity(std::string_view schema,
 }
 
 std::map<std::string, std::string> FindUnsupportedNodes(
-    const mx::ElementPtr& renderable, const mx::NodePtr& surface) {
+    const mx::ElementPtr& renderable, const mx::NodePtr& surface,
+    const mx::NodePtr& normal_map) {
   static const std::set<std::string_view> supported = {
       "add", "constant", "convert", "extract", "image", "mix", "multiply",
       "normal", "place2d", "texcoord"};
   std::map<std::string, std::string> unsupported;
   const auto inspect = [&](const mx::ElementPtr& element) {
     const auto node = element ? element->asA<mx::Node>() : nullptr;
-    if (node && node != surface && !supported.contains(node->getCategory())) {
+    if (node && node != surface && node != normal_map &&
+        !supported.contains(node->getCategory())) {
       unsupported.emplace(node->getNamePath(), node->getCategory());
     }
   };
@@ -976,8 +1045,30 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
       }
     }
 
+    auto normal_map = surface
+        ? renderable_node->getConnectedNode(std::string(surface->normal))
+        : nullptr;
+    if (normal_map && normal_map->getCategory() == "normalmap") {
+      const auto definition = normal_map->getNodeDef();
+      if (!definition || definition->getDocument() != library ||
+          !IsNormalMapDefinition(definition->getName())) {
+        AddError(result, DiagnosticCode::UnsupportedNode, normal_map->getNamePath(),
+            "Generated normalmap requires a MaterialX library nodedef", "normalmap");
+        return result;
+      }
+      for (const auto* input : {"normal", "tangent", "bitangent"}) {
+        if (normal_map->getInput(input)) {
+          AddError(result, DiagnosticCode::UnsupportedInput, normal_map->getNamePath(),
+              "Generated normalmap uses the renderer's world-space tangent frame",
+              "normalmap", input);
+          return result;
+        }
+      }
+    } else {
+      normal_map.reset();
+    }
     const auto unsupported = FindUnsupportedNodes(
-        renderable, surface ? renderable_node : nullptr);
+        renderable, surface ? renderable_node : nullptr, normal_map);
     for (const auto& [path, category] : unsupported) {
       AddError(result, DiagnosticCode::UnsupportedNode, path,
           "Unsupported MaterialX node category: " + category, category);
@@ -1008,6 +1099,9 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
     module.source = NormalizeNewlines(stage.getSourceCode());
     if (surface) {
       module.source = PruneUnusedSurfaceInputs(std::move(module.source), stage);
+    }
+    if (normal_map) {
+      module.source.insert(0, "#define MERLIN_MATERIAL_INPUT_TANGENT_FRAME 1\n");
     }
     // The generator is trusted to evaluate a graph, not to decide what a render
     // pass looks like. Checking its own output against the Core rule means a

@@ -416,6 +416,8 @@ if(TARGET Merlin::MaterialX)
       "${CMAKE_CURRENT_BINARY_DIR}/materialx-gltf-pbr.slang"
       "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/open-pbr.mtlx"
       "${CMAKE_CURRENT_BINARY_DIR}/materialx-open-pbr.slang"
+      "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/standard-surface-normalmap.mtlx"
+      "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface-normalmap.slang"
   )
   set_tests_properties(merlin-materialx-compiler PROPERTIES
     LABELS "materials;materialx;shader"
@@ -501,7 +503,7 @@ if(TARGET Merlin::MaterialX)
       FIXTURES_SETUP merlin-materialx-target-artifacts
     )
 
-    foreach(surface IN ITEMS standard-surface gltf-pbr open-pbr)
+    foreach(surface IN ITEMS standard-surface gltf-pbr open-pbr standard-surface-normalmap)
       foreach(target IN ITEMS spirv metal)
         if(target STREQUAL "spirv")
           set(extension spv)
@@ -578,6 +580,9 @@ if(TARGET Merlin::MaterialX)
         "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/open-pbr.mtlx"
         "${CMAKE_CURRENT_BINARY_DIR}/materialx-open-pbr.spv.reflection.json"
         "${CMAKE_CURRENT_BINARY_DIR}/materialx-open-pbr.metal.reflection.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/standard-surface-normalmap.mtlx"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface-normalmap.spv.reflection.json"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface-normalmap.metal.reflection.json"
     )
     set_tests_properties(merlin-material-target-reflection PROPERTIES
       LABELS "materials;materialx;abi;shader;spirv;metal"
@@ -766,6 +771,8 @@ if(TARGET merlin-headless)
         "${CMAKE_CURRENT_BINARY_DIR}/materialx-forward-gltf-pbr.spv"
         "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/open-pbr.mtlx"
         "${CMAKE_CURRENT_BINARY_DIR}/materialx-forward-open-pbr.spv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/standard-surface-normalmap.mtlx"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-forward-standard-surface-normalmap.spv"
     )
     set_tests_properties(merlin-vulkan-generated-material PROPERTIES
       LABELS "gpu;materials;materialx;vulkan"

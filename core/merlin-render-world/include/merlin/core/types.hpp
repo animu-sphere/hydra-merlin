@@ -291,6 +291,8 @@ enum class MaterialInputRequirement : std::uint32_t {
   NormalObject = 1U << 2U,
   NormalWorld = 1U << 3U,
   Texcoord0 = 1U << 4U,
+  // Oriented world-space tangent and bitangent. Zero axes indicate no frame.
+  TangentFrame = 1U << 5U,
 };
 
 [[nodiscard]] constexpr MaterialInputRequirement operator|(
@@ -316,7 +318,8 @@ inline constexpr MaterialInputRequirement kAllMaterialInputRequirements =
     MaterialInputRequirement::PositionWorld |
     MaterialInputRequirement::NormalObject |
     MaterialInputRequirement::NormalWorld |
-    MaterialInputRequirement::Texcoord0;
+    MaterialInputRequirement::Texcoord0 |
+    MaterialInputRequirement::TangentFrame;
 
 enum class MaterialResultField : std::uint32_t {
   None = 0,

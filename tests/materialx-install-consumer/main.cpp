@@ -21,7 +21,7 @@ public:
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 4) {
+  if (argc < 3) {
     return 1;
   }
   const auto result = merlin::materialx::CompileMaterialFunction(

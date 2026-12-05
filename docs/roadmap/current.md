@@ -18,9 +18,10 @@ for rendering evidence.
   independently. Use the Open Chess Set to exercise the supported Hydra
   inputs, including material edits and recovery after unsupported inputs or
   missing resources.
-- Validate texture color space and tangent-space normal mapping against
-  handwritten Forward. Assess which UV sets and bump-map inputs the geometry
-  and material contracts can supply across both backends.
+- Extend the Vulkan texture color-space and tangent-space normal checks to
+  native Metal. The generated contract supports UV0 and a direct `normalmap`
+  with the renderer's tangent frame. Additional UV sets and height-based
+  `bump` are outside the supported subset.
 - Qualify an opt-in Hydra route for the generated subset with explicit fallback
   to handwritten Forward. Exercise missing, unsupported, and restored inputs
   and record the selected path and fallback reason.

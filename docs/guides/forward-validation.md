@@ -61,6 +61,16 @@ glTF's linear G/B roughness and metallic channels, and OpenPBR base weight.
 They require exact depth and IDs, color within 2/255 per channel, and zero
 new pipelines after edits to the packed texture or OpenPBR parameters.
 
+The generated Standard Surface normal-map fixture compares lit and normal-view
+images against handwritten Forward using the same linear UNORM texture.
+It exercises generated and authored tangents, mirrored and double-sided
+surfaces, the derivative frame, degenerate UVs, and diagnosed fallback when
+UV0 is missing. Depth and picking IDs must match exactly. Scale and texel
+edits must change the image on the existing pipeline, and restoring both
+inputs must recover the original image. The verbose CTest output reports the
+first frame and the median of nine warm 64×64 normal-view frames with color,
+depth and ID readback. These timings start with a precompiled artifact.
+
 Run the native Metal gate in a Metal build:
 
 ```sh

@@ -17,6 +17,9 @@ after its public API and release process are established.
   and OpenPBR, including channel extraction for packed textures. Registered
   Vulkan Forward modules use the evaluated metalness and roughness with the
   shared Forward lighting policy.
+- Generated MaterialX surfaces accept a direct `normalmap` with scalar or
+  per-axis scale. Vulkan Forward supplies the shared world-space tangent frame
+  and keeps the base shading normal when a fragment has no usable frame.
 
 ### Fixed
 
