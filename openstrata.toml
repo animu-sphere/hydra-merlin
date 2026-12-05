@@ -1,6 +1,6 @@
 [project]
 name = "hdMerlin"
-version = "0.18.2"
+version = "0.18.3"
 
 [requires]
 platform = "cy2026"
