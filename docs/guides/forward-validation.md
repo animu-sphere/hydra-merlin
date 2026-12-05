@@ -51,10 +51,11 @@ target-reflection, and execution checks together:
 ctest --test-dir build/vulkan -C Release -L materialx --output-on-failure
 ```
 
-The Vulkan fixture compares sampled colors for both `place2d` operation orders
-after parameter edits, checks sRGB decoding for a caller-bound sRGB texture,
-and verifies generated and UV0 fallback draws sharing one material. It checks
-pipeline reuse after UV placement edits and resource or geometry restoration.
+The Vulkan fixture compares textured Standard Surface with handwritten Forward,
+checks sampled colors for both `place2d` operation orders after parameter edits,
+and checks sRGB decoding for a caller-bound sRGB texture. It verifies generated
+and UV0 fallback draws sharing one material and checks pipeline and shader
+module reuse on UV placement edits, texture changes, and resource restoration.
 The glTF PBR and OpenPBR fixtures compare whole Vulkan Forward images with
 handwritten materials using the same factors. They cover sRGB base color,
 glTF's linear G/B roughness and metallic channels, and OpenPBR base weight.
@@ -65,11 +66,25 @@ The generated Standard Surface normal-map fixture compares lit and normal-view
 images against handwritten Forward using the same linear UNORM texture.
 It exercises generated and authored tangents, mirrored and double-sided
 surfaces, the derivative frame, degenerate UVs, and diagnosed fallback when
-UV0 is missing. Depth and picking IDs must match exactly. Scale and texel
-edits must change the image on the existing pipeline, and restoring both
-inputs must recover the original image. The verbose CTest output reports the
-first frame and the median of nine warm 64×64 normal-view frames with color,
-depth and ID readback. These timings start with a precompiled artifact.
+UV0 is missing. Depth and picking IDs must match exactly. Scale and texel edits
+must change the image on the existing pipeline and shader module, and restoring
+both inputs must recover the original image.
+
+The verbose Vulkan CTest output reports backend and GPU times for the first
+frame and the median of nine warm frames for four 64×64 fixtures with color,
+depth and picking readback. The views are unlit Standard Surface, lit glTF PBR
+and OpenPBR, and the Standard Surface normal view. The first frame loads the
+precompiled SPIR-V and creates its pipeline. Warm frames require identical AOVs
+and zero shader module cache misses or pipeline creations. These measurements
+begin after MaterialX generation and Slang target compilation.
+
+The GPU-free Metal compilation gate composes the same four generated graphs
+into the Metal Forward fragment and opaque capture pass. The reflection check
+matches parameter offsets and texture/sampler bindings against the standalone
+Metal-target artifacts and verifies the renderer bindings and attachment types
+in the composed shaders. These checks run under `-L materialx` on hosts with
+Slang and Python. Native Metal pipeline creation and image checks are tracked
+separately in the [support matrix](../reference/support-matrix.md).
 
 Run the native Metal gate in a Metal build:
 

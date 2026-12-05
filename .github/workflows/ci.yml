@@ -152,4 +152,6 @@ jobs:
           path: |
             build-materialx/materialx-tests.xml
             build-materialx/tests/materialx-*.slang
+            build-materialx/tests/materialx-forward-*.metal*
+            build-materialx/tests/materialx-opaque-*.metal*
             build-materialx/Testing/Temporary/LastTest.log
