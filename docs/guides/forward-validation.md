@@ -70,13 +70,22 @@ UV0 is missing. Depth and picking IDs must match exactly. Scale and texel edits
 must change the image on the existing pipeline and shader module, and restoring
 both inputs must recover the original image.
 
-The verbose Vulkan CTest output reports backend and GPU times for the first
-frame and the median of nine warm frames for four 64×64 fixtures with color,
-depth and picking readback. The views are unlit Standard Surface, lit glTF PBR
-and OpenPBR, and the Standard Surface normal view. The first frame loads the
-precompiled SPIR-V and creates its pipeline. Warm frames require identical AOVs
-and zero shader module cache misses or pipeline creations. These measurements
-begin after MaterialX generation and Slang target compilation.
+The refraction fixture compares an HDR backdrop drawn with generated and
+handwritten Forward. It checks the transmitted color and geometry AOVs when
+the glass has a generated module but falls back to handwritten Forward because
+its mesh has no UV0. Restoring the glass material must reuse the generated
+backdrop's shader module and pipelines and reproduce the original image.
+
+The verbose Vulkan CTest output reports the MaterialX compiler call time for
+each fixture, including standard-library loading, document parsing and Slang
+source generation. The separate `*-forward-compile` cases report Slang target
+compilation wall time through CTest. The Vulkan runtime case reports backend
+and GPU times for the first frame and the median of nine warm frames for four
+64×64 fixtures with color, depth and picking readback. The first frame loads
+the precompiled SPIR-V and creates its pipeline. Warm frames require identical
+AOVs and zero shader module cache misses or pipeline creations. Use `-V` to
+show the timings. To retain the full timing output in JUnit, pass
+`--output-junit materialx.xml --test-output-size-passed 4096`.
 
 The GPU-free Metal compilation gate composes the same four generated graphs
 into the Metal Forward fragment and opaque capture pass. The reflection check

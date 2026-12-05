@@ -824,8 +824,19 @@ void Renderer::Impl::PrepareMaterialDescriptors(
           selected_material_artifacts_});
 }
 
+const GeneratedMaterialArtifact* Renderer::Impl::GeneratedArtifactForDraw(
+    const extraction::DrawRecord& draw) const {
+  const auto* artifact = selected_material_artifacts_[draw.material_index];
+  if (artifact == nullptr || !SupportsGeneratedMaterialGeometry(
+          *material_records_[draw.material_index].module,
+          geometry_records_[draw.geometry_index])) {
+    return nullptr;
+  }
+  return artifact;
+}
+
 bool Renderer::Impl::IsTransmissiveDraw(const extraction::DrawRecord& draw) const {
-  return selected_material_artifacts_[draw.material_index] == nullptr &&
+  return GeneratedArtifactForDraw(draw) == nullptr &&
       render::IsForwardTransmissiveMaterial(material_records_[draw.material_index],
           geometry_records_[draw.geometry_index].has_texcoords);
 }
@@ -951,17 +962,14 @@ void Renderer::Impl::RecordForwardMeshes(VkCommandBuffer command, FrameContext& 
           (opaque_capture ? kOpaqueCapturePipelineFlag : 0U) |
           (blended ? kBlendedPipelineFlag : 0U);
       const auto* generated_artifact =
-          use_surface_materials ? selected_material_artifacts_[draw.material_index]
-                                : nullptr;
-      if (generated_artifact != nullptr &&
-          !SupportsGeneratedMaterialGeometry(*material.module, geometry)) {
-        generated_artifact = nullptr;
-        if (!opaque_capture && reported_missing_uv.insert(draw.material_index).second) {
-          ReportGeneratedMaterialFallback(*material.module,
-              MaterialDiagnosticCategory::UnsupportedInput,
-              "the generated material requires UV0 but the drawn mesh has no texcoords",
-              "texcoord_0");
-        }
+          use_surface_materials ? GeneratedArtifactForDraw(draw) : nullptr;
+      if (!opaque_capture && use_surface_materials && generated_artifact == nullptr &&
+          selected_material_artifacts_[draw.material_index] != nullptr &&
+          reported_missing_uv.insert(draw.material_index).second) {
+        ReportGeneratedMaterialFallback(*material.module,
+            MaterialDiagnosticCategory::UnsupportedInput,
+            "the generated material requires UV0 but the drawn mesh has no texcoords",
+            "texcoord_0");
       }
       const bool use_gpu_scene =
           gpu_scene_ready && generated_artifact == nullptr;

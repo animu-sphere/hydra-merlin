@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -102,6 +103,101 @@ void ReportForwardTimings(std::string_view fixture, merlin::vulkan::Renderer& re
 }
 
 enum class PbrSurface { Gltf, OpenPbr };
+
+void VerifyGeneratedRefraction(merlin::vulkan::Renderer& renderer,
+    const merlin::vulkan::ShaderPaths& shaders, merlin::MeshDescriptor mesh,
+    const merlin::materialx::MaterialFunctionModule& module) {
+  using namespace merlin;
+  RenderWorld world;
+  extraction::SceneExtractor extractor;
+  CameraDescriptor camera;
+  camera.projection.values[10] = -1.0F;
+  camera.projection.values[14] = 1.0F;
+  extractor.SetActiveCamera(world.CreateCamera(camera));
+  for (auto& position : mesh.positions) {
+    position.z = 0.5F;
+  }
+
+  const auto backdrop_mesh = world.CreateMesh(mesh);
+  mesh.texcoords.clear();
+  const auto glass_mesh = world.CreateMesh(mesh);
+  TextureDescriptor albedo;
+  albedo.width = albedo.height = 1;
+  albedo.pixels = {255, 255, 255, 255};
+  const auto texture = world.CreateTexture(albedo);
+  const auto sampler = world.CreateSampler({});
+
+  MaterialDescriptor glass;
+  glass.features = MaterialFeature::DirectionalLight | MaterialFeature::ForwardSpecular;
+  glass.parameters.transmission_weight = 1.0F;
+  glass.parameters.transmission_color = {0.25F, 0.5F, 1.0F};
+  const auto glass_material = world.CreateMaterial(glass);
+  InstanceDescriptor front;
+  front.mesh = glass_mesh;
+  front.material = glass_material;
+  world.CreateInstance(front);
+
+  MaterialDescriptor emission;
+  emission.features = MaterialFeature::DirectionalLight;
+  emission.parameters.emissive_radiance = {4.0F, 0.5F, 0.0F};
+  const auto backdrop_material = world.CreateMaterial(emission);
+  InstanceDescriptor backdrop;
+  backdrop.mesh = backdrop_mesh;
+  backdrop.material = backdrop_material;
+  backdrop.transform.values[14] = -0.25F;
+  world.CreateInstance(backdrop);
+
+  vulkan::RenderRequest request;
+  request.width = request.height = 64;
+  request.shaders = shaders;
+  request.forward_lighting.explicit_lights = true;
+  request.output_transform = {-1.0F, render::ToneMapping::Reinhard};
+  request.products = {{Aov::Color, true}, {Aov::Depth, true},
+      {Aov::PrimId, true}, {Aov::InstanceId, true}};
+  const auto draw = [&] {
+    extractor.Apply(world, world.Commit());
+    request.snapshot = extractor.snapshot();
+    return renderer.Resolve(renderer.Submit(request));
+  };
+  const auto reference = draw();
+  Require(Near(CenterChannel(reference, 0), 83) &&
+              Near(CenterChannel(reference, 1), 27) &&
+              CenterChannel(reference, 2) == 0,
+      "handwritten refraction missed the HDR backdrop");
+
+  auto generated_backdrop = emission;
+  generated_backdrop.module = module.logical_module;
+  generated_backdrop.generated_parameters = module.parameter_defaults;
+  generated_backdrop.generated_resources = {module.resource_key,
+      {{"albedo_file", MaterialValueType::CombinedTextureSampler, {{texture, sampler}}}}};
+  world.UpdateMaterial(backdrop_material, generated_backdrop);
+  const auto generated = draw();
+  Require(generated.counters.generated_material_draw_count == 1 &&
+              generated.counters.generated_material_fallback_count == 0 &&
+              generated.material_diagnostics.empty(),
+      "the opaque backdrop did not use generated Forward");
+  Require(MatchingForwardImages(generated, reference),
+      "the generated backdrop changed HDR refraction or its geometry AOVs");
+
+  auto generated_glass = glass;
+  generated_glass.module = generated_backdrop.module;
+  generated_glass.generated_parameters = generated_backdrop.generated_parameters;
+  generated_glass.generated_resources = generated_backdrop.generated_resources;
+  world.UpdateMaterial(glass_material, generated_glass);
+  const auto fallback = draw();
+  Require(fallback.counters.generated_material_draw_count == 1 &&
+              fallback.counters.generated_material_fallback_count == 1 &&
+              fallback.material_diagnostics.size() == 1 &&
+              fallback.material_diagnostics.front().context.input_name == "texcoord_0",
+      "the glass draw did not report handwritten fallback for missing UV0");
+  Require(MatchingForwardImages(fallback, generated, 0),
+      "missing UV0 did not preserve handwritten refraction in the mixed frame");
+
+  world.UpdateMaterial(glass_material, glass);
+  const auto restored = draw();
+  Require(ReusedGeneratedPipeline(restored) && MatchingForwardImages(restored, generated, 0),
+      "restoring the original glass material did not reuse the generated backdrop");
+}
 
 merlin::vulkan::GeneratedMaterialArtifact PbrArtifact(PbrSurface surface,
     const merlin::materialx::MaterialFunctionModule& module, const char* path) {
@@ -420,30 +516,39 @@ int main(int argc, char** argv) {
   }
 
   merlin::materialx::CompileOptions compile_options;
+  const auto compile_fixture = [](const char* document_path,
+                                   const merlin::materialx::CompileOptions& options) {
+    const auto document = ReadFile(document_path);
+    const auto start = std::chrono::steady_clock::now();
+    auto result = merlin::materialx::CompileMaterialFunction(document, options);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    std::cout << options.source_document << " materialx_generation_ns="
+              << std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()
+              << '\n';
+    return result;
+  };
   compile_options.renderable_path = "NG_prototype/out";
   compile_options.library_search_paths.emplace_back(argv[3]);
   compile_options.source_document = "prototype.mtlx";
-  const auto compiled = merlin::materialx::CompileMaterialFunction(
-      ReadFile(argv[2]), compile_options);
+  const auto compiled = compile_fixture(argv[2], compile_options);
   assert(compiled);
   assert(compiled.diagnostics.empty());
   merlin::materialx::CompileOptions standard_options;
   standard_options.renderable_path = "NG_standard_surface/surface";
   standard_options.library_search_paths.emplace_back(argv[3]);
   standard_options.source_document = "standard-surface.mtlx";
-  const auto standard = merlin::materialx::CompileMaterialFunction(
-      ReadFile(argv[5]), standard_options);
+  const auto standard = compile_fixture(argv[5], standard_options);
   assert(standard);
   assert(standard.diagnostics.empty());
   auto pbr_options = standard_options;
   pbr_options.renderable_path = "material";
   pbr_options.source_document = "gltf-pbr.mtlx";
-  const auto gltf = merlin::materialx::CompileMaterialFunction(ReadFile(argv[9]), pbr_options);
+  const auto gltf = compile_fixture(argv[9], pbr_options);
   pbr_options.source_document = "open-pbr.mtlx";
-  const auto open_pbr = merlin::materialx::CompileMaterialFunction(ReadFile(argv[11]), pbr_options);
+  const auto open_pbr = compile_fixture(argv[11], pbr_options);
   Require(gltf && open_pbr, "PBR fixture compilation failed");
   pbr_options.source_document = "standard-surface-normalmap.mtlx";
-  const auto normal_map = merlin::materialx::CompileMaterialFunction(ReadFile(argv[13]), pbr_options);
+  const auto normal_map = compile_fixture(argv[13], pbr_options);
   Require(static_cast<bool>(normal_map), "normalmap fixture compilation failed");
 
   merlin::vulkan::GeneratedMaterialArtifact artifact;
@@ -863,8 +968,9 @@ int main(int argc, char** argv) {
   VerifyPbrForward(*renderer, shaders, mesh, *open_pbr.module, PbrSurface::OpenPbr);
   try {
     VerifyNormalMapForward(*renderer, shaders, *normal_map.module);
+    VerifyGeneratedRefraction(*renderer, shaders, mesh, *standard.module);
   } catch (const std::exception& error) {
-    std::cerr << "generated normalmap Forward: " << error.what() << '\n';
+    std::cerr << "generated MaterialX Forward: " << error.what() << '\n';
     return 1;
   }
   assert(renderer->statistics().validation_messages == 0);
