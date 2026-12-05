@@ -299,6 +299,99 @@ void VerifyForwardSpotLights(RenderWorld& world, Render render, Vec4 albedo) {
     throw std::runtime_error("removing direct lights did not restore the unlit image");
 }
 
+// Measure the 64x64 +Z patch against a dense midpoint integral over the emitter.
+template <typename Render>
+void VerifyForwardRectLights(RenderWorld& world, Render render, float red_albedo) {
+  const auto unlit = render();
+  LightDescriptor rect;
+  rect.type = LightType::Rect;
+  rect.color = {1, 0, 0};
+  rect.transform.values[14] = 1.5F;
+  rect.rect_shape = {1.0F, 0.5F};
+  auto handle = world.CreateLight(rect);
+  const auto check = [&](double width, double height, bool normalize) {
+    const auto frame = render();
+    const auto& counters = ForwardCounters(frame);
+    if (counters.upload_bytes != counters.gpu_scene_upload_bytes ||
+        counters.pipeline_creation_count != 0 ||
+        frame.depth.pixels != unlit.depth.pixels ||
+        frame.prim_id.pixels != unlit.prim_id.pixels ||
+        frame.instance_id.pixels != unlit.instance_id.pixels) {
+      throw std::runtime_error("rectangle light edits changed resources, depth or IDs");
+    }
+    constexpr int subdivisions = 128;
+    for (const auto x : {16, 24, 32, 47}) {
+      const auto world_x = (2.0 * x + 1) / 64 - 1;
+      double integral = 0.0;
+      for (int i = 0; i < subdivisions; ++i) {
+        const double dx = width * ((i + 0.5) / subdivisions - 0.5) - world_x;
+        for (int j = 0; j < subdivisions; ++j) {
+          const double dy = height * ((j + 0.5) / subdivisions - 0.5) - 1.0 / 64;
+          const double distance_squared = 1.0 + dx * dx + dy * dy;
+          // One emitter cosine, one receiver cosine, and inverse square.
+          integral += 1.0 / (distance_squared * distance_squared);
+        }
+      }
+      const double response = integral / (subdivisions * subdivisions) *
+          (normalize ? 1.0 : width * height);
+      const auto expected = std::lround(255 * red_albedo * response);
+      const auto pixel = 32 * frame.color.row_pitch_bytes + x * 4;
+      if (std::abs(int(frame.color.pixels[pixel]) - expected) > 1 ||
+          frame.color.pixels[pixel + 1] != 0 || frame.color.pixels[pixel + 2] != 0) {
+        throw std::runtime_error("rectangle light disagrees with the diffuse integral");
+      }
+    }
+    return frame.color.pixels;
+  };
+  const auto original = check(1, 0.5, false);
+  rect.transform.values[0] = 1.5F;
+  world.UpdateLight(handle, rect, ChangeAspect::Transform);
+  const auto larger = check(1.5, 0.5, false);
+  rect.rect_shape.normalize = true;
+  world.UpdateLight(handle, rect, ChangeAspect::LightParameters);
+  const auto normalized = check(1.5, 0.5, true);
+  if (original == larger || larger == normalized)
+    throw std::runtime_error("rectangle area or normalization did not change the image");
+
+  LightDescriptor dark;
+  dark.intensity = 0;
+  const auto fill = world.CreateLight(dark);
+  world.Remove(handle);
+  handle = world.CreateLight(rect);
+  if (handle.value() <= fill.value() || check(1.5, 0.5, true) != normalized)
+    throw std::runtime_error("rectangle light changed in the second direct-light slot");
+  rect.transform.values[0] = -1.5F;
+  rect.transform.values[10] = -1.0F;
+  world.UpdateLight(handle, rect, ChangeAspect::Transform);
+  if (render().color.pixels != unlit.color.pixels)
+    throw std::runtime_error("a rectangle light facing away still contributed energy");
+  world.Remove(handle);
+  world.Remove(fill);
+}
+
+template <typename Render>
+void VerifyForwardRectSpecular(RenderWorld& world, Render render) {
+  const auto unlit = render();
+  LightDescriptor rect;
+  rect.type = LightType::Rect;
+  rect.color = {1, 0, 0};
+  rect.transform.values[14] = 1.5F;
+  rect.rect_shape = {1, 1, true, 0, 1};
+  const auto handle = world.CreateLight(rect);
+  const auto reflection = render();
+  const auto center = 32 * reflection.color.row_pitch_bytes + 32 * 4;
+  if (reflection.color.pixels[center] <= unlit.color.pixels[center] + 4 ||
+      reflection.color.pixels[center + 1] != unlit.color.pixels[center + 1] ||
+      reflection.color.pixels[center + 2] != unlit.color.pixels[center + 2]) {
+    throw std::runtime_error("rectangle light did not contribute isolated GGX reflection");
+  }
+  rect.rect_shape.specular = 0;
+  world.UpdateLight(handle, rect, ChangeAspect::LightParameters);
+  if (render().color.pixels != unlit.color.pixels)
+    throw std::runtime_error("zero rectangle diffuse and specular still contributed energy");
+  world.Remove(handle);
+}
+
 // Shared native image gate, with an independent double-precision oracle.
 // Caller supplies a lit +Z patch, no authored light, and a warmed backend.
 template <typename Render>

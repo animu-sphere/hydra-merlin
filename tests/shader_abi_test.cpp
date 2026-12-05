@@ -61,7 +61,7 @@ void RequireContains(std::string_view text, std::string_view expected,
 }
 
 void RequireField(std::string_view json, std::string_view name,
-    std::size_t offset, std::size_t size) {
+    std::size_t offset, std::size_t size, std::size_t max_field_length = 700) {
   const std::string field = "\"name\":\"" + std::string(name) + "\"";
   const std::string binding =
       "\"binding\":{\"kind\":\"uniform\",\"offset\":" +
@@ -70,7 +70,7 @@ void RequireField(std::string_view json, std::string_view name,
   while (position != std::string_view::npos) {
     const auto binding_position = json.find(binding, position);
     if (binding_position != std::string_view::npos &&
-        binding_position - position < 700) {
+        binding_position - position < max_field_length) {
       return;
     }
     position = json.find(field, position + field.size());
@@ -115,6 +115,10 @@ void RequireCommonAbi(std::string_view json) {
   RequireField(json, "spot_light_inner_angles", 912, 32);
   RequireField(json, "world_to_shadow", 944, 64);
   RequireField(json, "shadow_parameters", 1008, 16);
+  RequireField(json, "rect_lights", 1024, 384, 1000);
+  RequireField(json, "half_width", 0, 16);
+  RequireField(json, "half_height", 16, 16);
+  RequireField(json, "emission_normal", 32, 16);
   RequireField(json, "light_policy", 256, 16);
   RequireField(json, "additional_light_directions", 272, 112);
   RequireField(json, "additional_light_colors", 384, 112);
@@ -639,7 +643,7 @@ int main(int argc, char** argv) {
     RequireBareFilenames(manifest, "source");
 
     using namespace merlin::vulkan::shader_abi;
-    static_assert(kVersion == 30);
+    static_assert(kVersion == 31);
     static_assert(kArtifactSchemaVersion == 2);
     static_assert(kConventionalBaseColorTexture.set == 0);
     static_assert(kConventionalBaseColorTexture.binding == 0);

@@ -257,11 +257,16 @@ TextureDescriptor BuildSpecularEnvironment(std::uint32_t width,
     throw RendererError(RendererErrorCode::InvalidRequest,
         "build specular environment", "invalid dimensions or RGBE pixel count");
   }
+  const bool uniform = width == 1 && height == 1;
   std::vector<Panorama> source;
-  source.push_back(MakeSource(static_cast<int>(width), static_cast<int>(height), rgbe_pixels));
-  while (source.back().height > 1) {
-    source.push_back(Downsample(source.back()));
+  if (!uniform) {
+    source.push_back(MakeSource(static_cast<int>(width), static_cast<int>(height), rgbe_pixels));
+    while (source.back().height > 1) {
+      source.push_back(Downsample(source.back()));
+    }
   }
+  const auto uniform_pixel = uniform ? EncodeRgbe(DecodeRgbe(rgbe_pixels.data()))
+                                     : std::array<std::uint8_t, 4>{};
 
   TextureDescriptor result;
   result.label = "Forward specular environment";
@@ -274,19 +279,19 @@ TextureDescriptor BuildSpecularEnvironment(std::uint32_t width,
   };
   for (int y = 0; y < kSourceHeight; ++y) {
     for (int x = 0; x < kSourceWidth; ++x) {
-      store(x, y, EncodeRgbe(source.front().At(x, y)));
+      store(x, y, uniform ? uniform_pixel : EncodeRgbe(source.front().At(x, y)));
     }
   }
   int offset = kSourceHeight;
   for (std::size_t level = 1; level < kRoughness.size(); ++level) {
     const auto level_width = std::max(kMinLevelWidth, kSourceWidth >> level);
     const auto level_height = level_width / 2;
-    const auto samples = FilterSamples(kRoughness[level]);
+    const auto samples = uniform ? std::vector<FilterSample>{} : FilterSamples(kRoughness[level]);
     for (int y = 0; y < level_height; ++y) {
       const auto theta = kPi * (y + 0.5F) / level_height;
       for (int x = 0; x < level_width; ++x) {
         const auto phi = 2.0F * kPi * (x + 0.5F) / level_width;
-        store(x, offset + y, EncodeRgbe(Prefilter(source, samples,
+        store(x, offset + y, uniform ? uniform_pixel : EncodeRgbe(Prefilter(source, samples,
             std::sin(theta), std::cos(theta), std::sin(phi), std::cos(phi))));
       }
     }

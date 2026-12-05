@@ -199,6 +199,7 @@ struct LightRecord {
   Mat4 transform;
   SpotLightCone spot_cone;
   bool shadow_enabled{};
+  RectLightShape rect_shape;
 };
 
 // Incremental resource changes between two snapshots from the same

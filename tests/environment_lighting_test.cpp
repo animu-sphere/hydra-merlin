@@ -102,10 +102,16 @@ int main(int argc, char** argv) {
     assert(std::abs(value.x - 1.0F) < 0.01F);
     assert(std::abs(value.y - 1.0F) < 0.01F);
     assert(std::abs(value.z - 1.0F) < 0.01F);
+    const auto analytic = merlin::render::EvaluateDiffuseEnvironment(
+        merlin::render::UniformDiffuseEnvironment(), normal);
+    assert(Difference(analytic, {1, 1, 1}) < 1.0e-6F);
   }
   std::filesystem::remove(uniform_path);
 
   const auto atlas = merlin::render::BuildSpecularEnvironment(uniform.width, uniform.height, pixels);
+  const std::array<std::uint8_t, 4> white{128, 128, 128, 129};
+  const auto constant_atlas = merlin::render::BuildSpecularEnvironment(1, 1, white);
+  assert(constant_atlas.pixels == atlas.pixels);
   assert(atlas.width == merlin::render::kSpecularEnvironmentWidth);
   assert(atlas.height == merlin::render::kSpecularEnvironmentHeight);
   for (const auto row : {0U, 256U, 384U, 448U, 480U, 512U, 543U}) {

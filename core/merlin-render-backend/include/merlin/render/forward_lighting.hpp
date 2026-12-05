@@ -41,6 +41,16 @@ struct ForwardDirectionalShadow {
   std::vector<std::size_t> casters;
 };
 
+struct alignas(16) ForwardRectLight {
+  Vec4 half_width;  // World-space half edge; w is the integrated Lambert response.
+  Vec4 half_height; // World-space half edge; w is the integrated GGX radiance.
+  Vec4 emission_normal; // Unit normal; w marks a rectangle slot.
+};
+static_assert(sizeof(ForwardRectLight) == 48);
+
+[[nodiscard]] std::optional<ForwardRectLight> PackForwardRectLight(
+    const Mat4& transform, const RectLightShape& shape, float intensity);
+
 struct ForwardLighting {
   // Direct light XYZ is a direction or a position as indicated by the
   // positional light mask in policy.w.
@@ -58,6 +68,7 @@ struct ForwardLighting {
   // or -1 for a point light. Only read for positional lights.
   std::array<Vec4, kForwardDirectLightCount> spot_light_cones{};
   std::array<float, kForwardDirectLightCount> spot_light_inner_angles{};
+  std::array<ForwardRectLight, kForwardDirectLightCount> rect_lights{};
   std::optional<ForwardDirectionalShadow> shadow;
 };
 
@@ -142,6 +153,7 @@ template <typename Constants>
   result.clip_to_world = lighting.clip_to_world;
   result.spot_light_cones = lighting.spot_light_cones;
   result.spot_light_inner_angles = lighting.spot_light_inner_angles;
+  result.rect_lights = lighting.rect_lights;
   if (lighting.shadow) {
     result.world_to_shadow = lighting.shadow->world_to_shadow;
     result.shadow_parameters = lighting.shadow->parameters;

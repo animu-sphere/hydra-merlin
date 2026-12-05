@@ -74,6 +74,7 @@ void DrawPolicies() {
     std::array<float, merlin::render::kForwardDirectLightCount> spot_light_inner_angles;
     merlin::Mat4 world_to_shadow;
     merlin::Vec4 shadow_parameters;
+    std::array<merlin::render::ForwardRectLight, merlin::render::kForwardDirectLightCount> rect_lights;
   };
   merlin::extraction::MaterialRecord material;
   material.parameters.base_color = {0.1F, 0.2F, 0.3F, 0.4F};
@@ -236,6 +237,54 @@ void ExplicitSpotLights() {
   assert(rejected);
 }
 
+void ExplicitRectLights() {
+  using namespace merlin::render;
+  merlin::RenderWorld world;
+  merlin::extraction::SceneExtractor extractor;
+  world.CreateLight({});
+  merlin::LightDescriptor rect;
+  rect.type = merlin::LightType::Rect;
+  rect.transform.values[0] = -2.0F;
+  rect.transform.values[4] = 1.0F;
+  rect.transform.values[5] = 3.0F;
+  rect.transform.values[14] = 2.0F;
+  rect.rect_shape = {2, 1, false, 0.5F, 0.25F};
+  const auto handle = world.CreateLight(rect);
+  extractor.Apply(world, world.Commit());
+  const auto retained = extractor.snapshot();
+  ForwardLightingSettings settings;
+  settings.explicit_lights = true;
+  const auto prepare = [&] {
+    return PrepareForwardLighting(*extractor.snapshot(), {}, settings);
+  };
+  const auto prepared = prepare();
+  assert(prepared.policy.w == 2.0F && prepared.additional_directions[0].z == 2.0F);
+  assert(prepared.rect_lights[0].emission_normal.w == 0.0F);
+  const auto& shape = prepared.rect_lights[1];
+  assert(shape.half_width.x == -2.0F && shape.half_width.w == 6.0F);
+  assert(shape.half_height.x == 0.5F && shape.half_height.y == 1.5F);
+  assert(std::abs(shape.half_height.w - 9.42477796F) < 1.0e-6F);
+  assert(shape.emission_normal.z == -1.0F && shape.emission_normal.w == 1.0F);
+
+  rect.rect_shape.normalize = true;
+  world.UpdateLight(handle, rect, merlin::ChangeAspect::LightParameters);
+  extractor.Apply(world, world.Commit());
+  assert(prepare().rect_lights[1].half_width.w == 0.5F);
+  assert(!retained->lights[1].rect_shape.normalize);
+
+  rect.transform.values[5] = 0.0F;
+  world.UpdateLight(handle, rect, merlin::ChangeAspect::Transform);
+  extractor.Apply(world, world.Commit());
+  bool rejected = false;
+  try {
+    (void)prepare();
+  } catch (const RendererError& error) {
+    rejected = error.code() == RendererErrorCode::InvalidRequest &&
+               error.operation() == "extract Forward rectangle lighting";
+  }
+  assert(rejected);
+}
+
 } // namespace
 
 int main() {
@@ -243,6 +292,7 @@ int main() {
   ViewDirections();
   ExplicitPointLights();
   ExplicitSpotLights();
+  ExplicitRectLights();
   using merlin::render::ExtractForwardDirectionalLighting;
   merlin::RenderWorld world;
   merlin::extraction::SceneExtractor extractor;

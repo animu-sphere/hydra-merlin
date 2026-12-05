@@ -36,7 +36,7 @@ variants or GPU resource identity.
 
 ## Explicit direct lights
 
-Explicit Forward lighting adds up to eight directional, point and spot lights in
+Explicit Forward lighting adds up to eight directional, point, spot and rectangle lights in
 stable handle order, with a separate slot for the selected HDR dome. Hydra
 uses explicit lighting, and native requests can set
 `forward_lighting.explicit_lights`. Point and spot positions use their
@@ -59,6 +59,28 @@ The shared shader reconstructs world position from the rasterized clip
 position using the inverse view-projection prepared once per frame when a
 selected positional light is present. Invalid position, energy or spot cone
 parameters, and a non-invertible view-projection, raise `InvalidRequest`.
+
+### Rectangle lights
+
+Hydra translates USD `RectLight` into `LightType::Rect`. Width and height are
+local X and Y extents. The world transform places and scales both edges. The
+light emits on the side indicated by transformed local -Z, including when a
+parent transform mirrors an axis. Surface area is the magnitude of the cross
+product of the full transformed edges. `inputs:normalize` divides the emitted
+radiance by that area. Color, intensity and exposure specify the emitted
+radiance. Native callers provide radiance divided by pi in
+`LightDescriptor::intensity` and set the dimensions, normalization, and
+independent Lambert and GGX weights through `LightDescriptor::rect_shape`.
+[OpenUSD LightAPI](https://openusd.org/release/api/class_usd_lux_light_a_p_i.html)
+
+The common Forward shader integrates both lobes using 16 fixed quadrature
+samples over the emitter. Each sample accounts for the emitter cosine, inverse
+squared distance and the surface response. The shared distance floor is
+`1e-6` scene units squared. Very close receivers and near-mirror highlights
+can show quadrature error. Area shadows and shaping are outside this profile.
+An authored rectangle texture uses the light's uniform color with a diagnostic.
+Hydra keeps the previous valid light when a transform or parameter edit is
+invalid. Valid light edits retain resident geometry and material pipelines.
 
 ## Directional shadows
 
@@ -177,6 +199,21 @@ paths. Alpha mask, color conversion and ID output use the same shared policy.
 Generated shaders that use the diffuse wrapper keep their existing lighting
 contract. The [support matrix](../reference/support-matrix.md#forward-lighting-and-output)
 lists the validated host configurations and remaining limits.
+
+## Textureless dome lights
+
+A USD `DomeLight` with an empty `inputs:texture:file` supplies uniform
+radiance. Hydra shares one white RGBE texel and its specular atlas between
+textureless domes in a scene. The analytic diffuse projection has only an
+l=0 SH coefficient and gives unit irradiance divided by pi in every direction
+before applying the light's color, intensity and exposure. Those values also
+scale specular IBL, the off-screen refraction fallback, and the background.
+The background can be hidden without changing the incident light.
+
+HDR and textureless domes use the same selection rule. Hydra selects the
+first valid dome in scene-path order. Textured domes accept `automatic`
+or `latlong` mapping of Radiance HDR images. Invalid textures and unsupported
+mappings produce a diagnostic and keep the previous valid dome if present.
 
 ## MaterialX image coordinates
 

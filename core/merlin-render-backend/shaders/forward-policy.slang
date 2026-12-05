@@ -37,6 +37,13 @@ struct DrawConstants
 #endif
 };
 
+struct ForwardRectLight
+{
+    float4 half_width;
+    float4 half_height;
+    float4 emission_normal;
+};
+
 struct MaterialConstants
 {
     float4 base_color;
@@ -72,6 +79,7 @@ struct MaterialConstants
     float4 spot_light_inner_angles[2]; // inner radians, packed four per vector
     float4x4 world_to_shadow;
     float4 shadow_parameters; // one-based light slot, texel size in world/depth units
+    ForwardRectLight rect_lights[8];
 };
 
 static const float kSurfaceDebugGeometricNormal = 1.0f;
@@ -487,6 +495,45 @@ struct ForwardSpecularSurface
     float roughness;
 };
 
+[ForceInline]
+void AccumulateForwardRectLight(ForwardRectLight rect, float3 center,
+    float3 world_position, float3 normal, float3 color, ForwardSpecularSurface glossy,
+    bool has_specular, float alpha_squared, inout float3 light_scale, inout float3 specular)
+{
+    float3 to_center = center - world_position;
+    if ((rect.half_width.w == 0.0f && rect.half_height.w == 0.0f) ||
+        dot(to_center, rect.emission_normal.xyz) >= 0.0f)
+        return;
+
+    // Tensor-product four-point Gauss-Legendre quadrature, normalized over the
+    // emitter. The packed energy already accounts for world-space area.
+    const float nodes[4] = {-0.861136312f, -0.339981044f, 0.339981044f, 0.861136312f};
+    const float weights[4] = {0.173927423f, 0.326072577f, 0.326072577f, 0.173927423f};
+    float diffuse_sum = 0.0f;
+    float3 specular_sum = float3(0.0f);
+    for (int y = 0; y < 4; ++y)
+    {
+        for (int x = 0; x < 4; ++x)
+        {
+            float3 to_light = to_center + nodes[x] * rect.half_width.xyz +
+                nodes[y] * rect.half_height.xyz;
+            float distance_squared = dot(to_light, to_light);
+            if (distance_squared <= 0.0f || !isfinite(distance_squared))
+                continue;
+            float3 direction = to_light * rsqrt(distance_squared);
+            float emitter_cosine = saturate(-dot(direction, rect.emission_normal.xyz));
+            float solid_angle_weight = emitter_cosine * weights[x] * weights[y] /
+                max(distance_squared, 1.0e-6f);
+            diffuse_sum += saturate(dot(normal, direction)) * solid_angle_weight;
+            if (has_specular && rect.half_height.w > 0.0f)
+                specular_sum += solid_angle_weight * ForwardSpecular(normal, glossy.view,
+                    direction, glossy.f0, glossy.f90, alpha_squared);
+        }
+    }
+    light_scale += color * (rect.half_width.w * diffuse_sum);
+    specular += color * (rect.half_height.w * specular_sum);
+}
+
 // A texture-driven material emits zero on draws without usable UV0.
 [ForceInline]
 float3 DefaultEmissiveSample(MaterialConstants material)
@@ -616,53 +663,51 @@ float4 ShadeForwardSurface(
         light_scale =
             material.light_policy.x * max(light_scale, float3(0.0f, 0.0f, 0.0f));
         uint positional_lights = uint(material.light_policy.w);
-        float4 primary = material.light_direction_intensity;
-        if ((positional_lights & 1u) != 0u)
-            primary = ResolveForwardPositionalLight(primary, surface.world_position,
-                material.spot_light_cones[0], material.spot_light_inner_angles[0].x);
-        else
-            primary.xyz = normalize(primary.xyz);
 #ifdef MERLIN_FORWARD_SHADOW_MAP
         uint shadow_slot = uint(material.shadow_parameters.x);
         float shadow_visibility = 1.0f;
         if (shadow_slot != 0u)
         {
-            float3 shadow_direction = shadow_slot == 1u ? primary.xyz
+            float3 shadow_direction = shadow_slot == 1u
+                ? normalize(material.light_direction_intensity.xyz)
                 : material.additional_light_directions[shadow_slot - 2u].xyz;
             shadow_visibility = ForwardShadowVisibility(surface, material, shadow_direction);
         }
-        if (shadow_slot == 1u)
-            primary.w *= shadow_visibility;
 #endif
-        light_scale += material.light_color_alpha_cutoff.rgb *
-            (material.light_policy.y * max(dot(normal, primary.xyz), 0.0f) * primary.w);
         bool has_specular = (draw.feature_mask & kForwardSpecularFlag) != 0u;
         float alpha = glossy.roughness * glossy.roughness;
         float3 specular = environment_specular;
-        if (has_specular)
+        for (uint slot = 0; slot <= uint(material.light_policy.z); ++slot)
         {
-            specular += material.light_color_alpha_cutoff.rgb *
-                (material.light_policy.y * primary.w) * ForwardSpecular(normal, glossy.view,
-                    primary.xyz, glossy.f0, glossy.f90, alpha * alpha);
-        }
-        for (uint i = 0; i < uint(material.light_policy.z); ++i)
-        {
-            float4 light = material.additional_light_directions[i];
-            uint slot = i + 1u;
+            bool primary = slot == 0u;
+            uint additional = max(slot, 1u) - 1u;
+            float4 light = primary ? material.light_direction_intensity
+                : material.additional_light_directions[additional];
+            float3 color = primary ? material.light_color_alpha_cutoff.rgb
+                : material.additional_light_colors[additional].rgb;
+            if (material.rect_lights[slot].emission_normal.w != 0.0f)
+            {
+                AccumulateForwardRectLight(material.rect_lights[slot], light.xyz,
+                    surface.world_position, normal, color, glossy, has_specular,
+                    alpha * alpha, light_scale, specular);
+                continue;
+            }
             if ((positional_lights & (1u << slot)) != 0u)
                 light = ResolveForwardPositionalLight(light, surface.world_position,
                     material.spot_light_cones[slot],
                     material.spot_light_inner_angles[slot / 4u][slot % 4u]);
+            else if (primary)
+                light.xyz = normalize(light.xyz);
 #ifdef MERLIN_FORWARD_SHADOW_MAP
             if (shadow_slot == slot + 1u)
                 light.w *= shadow_visibility;
 #endif
-            float3 color = material.additional_light_colors[i].rgb;
+            float weight = primary ? material.light_policy.y : 1.0f;
             light_scale += color *
-                (max(dot(normal, light.xyz), 0.0f) * light.w);
+                (weight * max(dot(normal, light.xyz), 0.0f) * light.w);
             if (has_specular)
             {
-                specular += color * light.w *
+                specular += color * (weight * light.w) *
                     ForwardSpecular(normal, glossy.view, light.xyz,
                         glossy.f0, glossy.f90, alpha * alpha);
             }

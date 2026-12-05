@@ -171,6 +171,7 @@ def _check_forward_lighting(app_controller):
     _check_forward_output(app_controller, shader, camera_attr, static, root, ext)
     _check_host_light_switches(app_controller, stage, shader, root, ext, _render_phase)
     _check_point_light(app_controller, stage, pixels)
+    _check_rect_and_uniform_dome(app_controller, stage, root, ext, pixels)
     _check_directional_shadow(app_controller, stage, pixels, root)
 
 
@@ -284,6 +285,64 @@ def _check_point_light(app_controller, stage, pixels):
     assert sample("restored", 0.2, "spot") == soft
     settings.enableSceneLights = False
     assert sample("disabled", 0, "spot") == baseline
+
+
+def _check_rect_and_uniform_dome(app_controller, stage, root, ext, pixels):
+    settings = app_controller._dataModel.viewSettings
+    stage.GetPrimAtPath("/ForwardPointLight").SetActive(False)
+    settings.enableSceneLights = True
+
+    def capture(name, warmed=True):
+        phase = f"environment-area-{name}"
+        event = _render_phase(app_controller, phase)
+        assert event["validation_messages"] == 0 and event["draw_count"] == 1, phase
+        if warmed:
+            for field in ("points_fetch_count", "topology_fetch_count", "primvar_fetch_count",
+                          "upload_bytes", "pipeline_creation_count"):
+                assert event[field] == 0, (phase, field, event[field])
+        image = QImage(f"{root}-{phase}{ext}")
+        return pixels(phase)[1], image.pixelColor(8, 8).getRgb()[:3]
+
+    dark = capture("unlit")
+    rect = UsdLux.RectLight.Define(stage, "/ForwardRectangle")
+    rect.CreateColorAttr(Gf.Vec3f(1, 0, 0))
+    rect.CreateIntensityAttr(math.pi)
+    width = rect.CreateWidthAttr(0.5)
+    rect.CreateHeightAttr(0.5)
+    transform = UsdGeom.Xformable(rect.GetPrim())
+    transform.AddTranslateOp().Set(Gf.Vec3d(0, 0, 1))
+    rotation = transform.AddRotateYOp()
+    rotation.Set(0)
+    small = capture("rect-small")
+    assert small[0][0] > 10 and small[0][1:] == [0, 0], small
+    width.Set(1)
+    large = capture("rect-large")
+    assert large[0][0] > small[0][0] + 10 and large[0][1:] == [0, 0], large
+    width.Set(0)
+    assert capture("rect-invalid-width") == large
+    width.Set(1)
+    rotation.Set(180)
+    assert capture("rect-back") == dark
+    rotation.Set(0)
+    assert capture("rect-restored") == large
+
+    dome = UsdLux.DomeLight.Define(stage, "/ForwardUniformDome")
+    dome.CreateColorAttr(Gf.Vec3f(0, 0.5, 0))
+    dome.CreateIntensityAttr(1)
+    mixed, background = capture("uniform-mixed", warmed=False)
+    assert mixed[0] == large[0][0] and abs(mixed[1] - 51) <= 1 and mixed[2] == 0, mixed
+    assert background[0] == background[2] == 0 and abs(background[1] - 128) <= 1, background
+    settings.domeLightTexturesVisible = False
+    assert capture("uniform-hidden") == (mixed, dark[1])
+    exposure = dome.CreateExposureAttr(-1)
+    dim, _ = capture("uniform-dimmer")
+    assert dim[0] == mixed[0] and abs(dim[1] - 28) <= 1 and dim[2] == 0, dim
+    exposure.Set(0)
+    settings.domeLightTexturesVisible = True
+    assert capture("uniform-restored") == (mixed, background)
+    dome.GetPrim().SetActive(False)
+    rect.GetPrim().SetActive(False)
+    assert capture("removed") == dark
 
 
 def _check_directional_shadow(app_controller, stage, pixels, root):
