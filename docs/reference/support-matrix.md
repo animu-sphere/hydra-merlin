@@ -171,7 +171,8 @@ they are not implied to work by the availability of the surrounding adapter.
   Hydra accepts point-mode `SphereLight`, including `ShapingAPI` cone angle
   and softness, and selects one Radiance HDR, OpenEXR or textureless dome in
   scene-path order. Rectangle and disk lights use a fixed 16-sample integration with independent
-  diffuse and GGX weights. Very close receivers and near-mirror highlights can
+  diffuse and GGX weights. Rectangles, disks, and domes support LightAPI color
+  temperature. Very close receivers and near-mirror highlights can
   show sampling error. Both shapes pass native image checks on all four
   Windows Vulkan Forward paths. OpenUSD 26.08 usdview Tier 0 and HgiVulkan
   matched the area and dome captures on RTX A5000, including live radius edits

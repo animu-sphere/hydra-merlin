@@ -12,6 +12,8 @@ Deferred work and future milestones are in the [backlog](backlog.md).
   world-space area normalization and independent diffuse and specular weights.
 - Load scene-linear lat-long OpenEXR dome textures through OpenUSD Hio for the
   shared diffuse, reflection, refraction, and background paths.
+- Apply USD LightAPI color temperature to rectangle, disk, and dome lights
+  during Hydra light synchronization.
 - Exercise live light edits, invalid-input recovery, and presentation parity
   in the existing [Forward validation gates](../guides/forward-validation.md).
 

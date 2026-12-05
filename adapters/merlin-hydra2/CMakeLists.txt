@@ -43,6 +43,7 @@ target_link_libraries(merlin-hydra2-runtime
     Merlin::RenderBackend
   PRIVATE
     hio
+    usdLux
     Merlin::RenderWorld
     Merlin::RenderExtraction
     ${CMAKE_DL_LIBS}
