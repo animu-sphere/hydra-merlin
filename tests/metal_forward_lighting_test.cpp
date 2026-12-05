@@ -86,10 +86,29 @@ void RunFixture(merlin::render::Backend& backend, merlin::Vec4 albedo,
       [&](merlin::render::OutputTransformSettings settings) {
         return Render(backend, extractor.snapshot(), settings);
       }, albedo);
-  merlin::tests::VerifyForwardSpotLights(world, [&] {
+  const auto render_lights = [&] {
     extractor.Apply(world, world.Commit());
     return Render(backend, extractor.snapshot(), {0, merlin::render::ToneMapping::None}, true);
-  }, albedo);
+  };
+  merlin::tests::VerifyForwardSpotLights(world, render_lights, albedo);
+  merlin::tests::VerifyForwardRectLights(world, render_lights, albedo.x);
+  const auto diffuse_material = material;
+  material.features |= merlin::MaterialFeature::ForwardSpecular;
+  material.parameters.metallic = 1;
+  material.parameters.roughness = 0.5F;
+  const auto set_material = [&] {
+    world.UpdateMaterial(instance.material, material,
+        merlin::ChangeAspect::MaterialFeatures | merlin::ChangeAspect::MaterialParameters);
+  };
+  set_material();
+  camera.projection.values[10] = -1.0F;
+  camera.projection.values[14] = 1.0F;
+  world.UpdateCamera(camera_handle, camera);
+  merlin::tests::VerifyForwardRectSpecular(world, render_lights);
+  camera.projection = {};
+  world.UpdateCamera(camera_handle, camera);
+  material = diffuse_material;
+  set_material();
   merlin::LightDescriptor point;
   point.type = merlin::LightType::Point;
   const auto point_handle = world.CreateLight(point);

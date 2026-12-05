@@ -8,6 +8,19 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+### Added
+
+- Explicit Forward shades USD `RectLight` on Vulkan and Metal with one-sided
+  diffuse and GGX integration, world-space area normalization, and independent
+  diffuse and specular weights.
+- A USD `DomeLight` with no texture supplies uniform colored diffuse light,
+  specular reflections, off-screen refraction radiance, and a background with
+  independent camera visibility.
+
+### Changed
+
+- Updated the backend contract to 21 and the Forward shader ABI to 31.
+
 ## [0.18.2] - 2026-12-01
 
 ### Added

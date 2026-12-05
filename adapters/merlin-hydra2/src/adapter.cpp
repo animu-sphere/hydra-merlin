@@ -59,6 +59,7 @@
 #include <merlin/extraction/scene_extractor.hpp>
 #include <merlin/render/backend.hpp>
 #include <merlin/render/diffuse_environment.hpp>
+#include <merlin/render/forward_lighting.hpp>
 #include <merlin/render/specular_environment.hpp>
 #include <merlin/render/surface_geometry.hpp>
 #ifdef MERLIN_HYDRA2_ENABLE_VULKAN
@@ -2518,8 +2519,12 @@ public:
     auto found = dome_textures_.find(image);
     if (found == dome_textures_.end()) {
       merlin::TextureDescriptor texture;
-      texture.label = image.filename().string();
-      const auto diffuse = merlin::render::LoadDiffuseEnvironment(image, &texture.pixels);
+      texture.label = image.empty() ? "Uniform dome" : image.filename().string();
+      const auto diffuse = image.empty() ? merlin::render::UniformDiffuseEnvironment()
+          : merlin::render::LoadDiffuseEnvironment(image, &texture.pixels);
+      if (image.empty()) {
+        texture.pixels = {128, 128, 128, 129}; // Radiance RGBE unit white.
+      }
       texture.width = diffuse.width;
       texture.height = diffuse.height;
       auto specular = merlin::render::BuildSpecularEnvironment(
@@ -3954,7 +3959,9 @@ public:
     }
     merlin::ChangeAspect aspects = merlin::ChangeAspect::None;
     auto requested = descriptor_;
-    const bool sphere = requested.type != merlin::LightType::Directional;
+    const bool sphere = requested.type == merlin::LightType::Point ||
+        requested.type == merlin::LightType::Spot;
+    const bool rect = requested.type == merlin::LightType::Rect;
     const bool full_sync = !applied_ || retry_sync_;
     const auto reject = [&](const char* message) {
       ReportHydraDiagnostic("hydra.light.invalid-parameters", GetId(), message,
@@ -3966,9 +3973,9 @@ public:
     if ((*dirty_bits & HdLight::DirtyTransform) != 0 || full_sync) {
       requested.transform = ToMerlinMatrix(delegate->GetTransform(GetId()));
       const auto& matrix = requested.transform.values;
-      if (sphere && (!std::isfinite(matrix[12]) || !std::isfinite(matrix[13]) ||
-                        !std::isfinite(matrix[14]))) {
-        reject("Point and spot lights require a finite world position");
+      if ((sphere || rect) && (!std::isfinite(matrix[12]) ||
+              !std::isfinite(matrix[13]) || !std::isfinite(matrix[14]))) {
+        reject("Positional lights require a finite world position");
         return;
       }
       aspects |= merlin::ChangeAspect::Transform;
@@ -4028,9 +4035,24 @@ public:
       };
       valid &= read_scalar(HdLightTokens->intensity, energy.intensity);
       valid &= read_scalar(HdLightTokens->exposure, energy.exposure);
-      valid &= read_scalar(HdLightTokens->diffuse, energy.diffuse);
-      if (sphere) {
-        // A zero-size source shares the size-factor-1 Lambert conversion.
+      if (rect) {
+        requested.rect_shape = {};
+        valid &= read_scalar(HdLightTokens->width, requested.rect_shape.width);
+        valid &= read_scalar(HdLightTokens->height, requested.rect_shape.height);
+        valid &= read_scalar(HdLightTokens->diffuse, requested.rect_shape.diffuse);
+        valid &= read_scalar(HdLightTokens->specular, requested.rect_shape.specular);
+        const auto texture = delegate->GetLightParamValue(GetId(), HdLightTokens->textureFile);
+        if (!texture.IsEmpty() && (!texture.IsHolding<SdfAssetPath>() ||
+                !texture.UncheckedGet<SdfAssetPath>().GetAssetPath().empty())) {
+          ReportHydraDiagnostic("hydra.light.unsupported-rect-texture", GetId(),
+              "Forward shades the rectangle with its uniform authored color",
+              merlin::DiagnosticDisposition::Fallback, "use-uniform-rect-light");
+        }
+      } else {
+        valid &= read_scalar(HdLightTokens->diffuse, energy.diffuse);
+      }
+      if (sphere || rect) {
+        // Use the size-factor-1 Lambert conversion. Core integrates rectangle area.
         energy.angle_degrees = 0.0F;
       } else {
         valid &= read_scalar(HdLightTokens->angle, energy.angle_degrees);
@@ -4043,6 +4065,9 @@ public:
           energy.normalize = normalize.UncheckedGet<bool>();
         }
       }
+      if (rect) {
+        requested.rect_shape.normalize = energy.normalize;
+      }
       const auto nonnegative_finite = [](float value) {
         return std::isfinite(value) && value >= 0.0F;
       };
@@ -4050,6 +4075,11 @@ public:
                nonnegative_finite(color.z);
       const auto response =
           merlin::hydra::detail::NormalizeDistantLightEnergy(energy);
+      if ((!valid || !response) && rect) {
+        reject("Rectangle light requires numeric dimensions, finite nonnegative color and "
+               "intensity, finite exposure, and bool normalize");
+        return;
+      }
       if (!valid || !response) {
         reject(sphere ? "Point and spot lights require finite nonnegative "
                             "color/intensity/diffuse, finite exposure, bool normalize and a "
@@ -4063,7 +4093,13 @@ public:
       requested.intensity = *response;
       aspects |= merlin::ChangeAspect::LightParameters;
     }
-    if (!sphere && (full_sync ||
+    if (rect && !merlin::render::PackForwardRectLight(requested.transform,
+                    requested.rect_shape, requested.intensity)) {
+      reject("Rectangle light requires positive dimensions, a nondegenerate transform "
+             "and representable nonnegative energy");
+      return;
+    }
+    if (!sphere && !rect && (full_sync ||
             (*dirty_bits & (HdLight::DirtyParams | HdLight::DirtyShadowParams)) != 0)) {
       const auto shadow = delegate->GetLightParamValue(GetId(), HdLightTokens->shadowEnable);
       if (!shadow.IsEmpty() && !shadow.IsHolding<bool>()) {
@@ -4130,9 +4166,20 @@ public:
       ReportHydraDiagnostic("hydra.dome.invalid-parameters", GetId(), message,
           merlin::DiagnosticDisposition::Rejected, "keep-previous-dome");
     };
-    if (image.empty()) {
-      invalid("A dome light requires a resolved Radiance HDR image");
+    if (!texture.IsEmpty() && !texture.IsHolding<SdfAssetPath>()) {
+      invalid("Dome texture:file must be an asset path");
       return;
+    }
+    if (!image.empty()) {
+      const auto format = read(HdLightTokens->textureFormat);
+      static const TfToken automatic("automatic");
+      static const TfToken latlong("latlong");
+      if (!format.IsEmpty() && (!format.IsHolding<TfToken>() ||
+              (format.UncheckedGet<TfToken>() != automatic &&
+                  format.UncheckedGet<TfToken>() != latlong))) {
+        invalid("Forward dome texture:format requires automatic or latlong");
+        return;
+      }
     }
     float intensity = 1.0F, exposure = 0.0F;
     const auto intensity_value = read(HdLightTokens->intensity);
@@ -4153,16 +4200,20 @@ public:
       invalid("Dome light requires finite color, intensity and exposure");
       return;
     }
-    auto rotation = delegate->GetTransform(GetId());
-    rotation.SetTranslateOnly(GfVec3d(0.0));
-    if (!rotation.Orthonormalize()) {
-      invalid("Dome light requires a valid orientation");
-      return;
+    GfMatrix4d world_to_environment(1.0);
+    if (!image.empty()) {
+      auto rotation = delegate->GetTransform(GetId());
+      rotation.SetTranslateOnly(GfVec3d(0.0));
+      if (!rotation.Orthonormalize()) {
+        invalid("Dome light requires a valid orientation");
+        return;
+      }
+      // OpenUSD maps +X to the quarter-width meridian of a lat-long image.
+      const auto meridian = GfMatrix4d().SetRotate(GfRotation(GfVec3d::YAxis(), -90.0));
+      world_to_environment = rotation.GetInverse() * meridian;
     }
-    // OpenUSD maps +X to the quarter-width meridian of a lat-long image.
-    const auto meridian = GfMatrix4d().SetRotate(GfRotation(GfVec3d::YAxis(), -90.0));
     try {
-      bridge_->SyncDomeLight(GetId(), image, rotation.GetInverse() * meridian, scale);
+      bridge_->SyncDomeLight(GetId(), image, world_to_environment, scale);
     } catch (const merlin::render::RendererError& error) {
       invalid(error.what());
     }
@@ -6404,7 +6455,7 @@ const TfTokenVector& HdMerlinRenderDelegate::GetSupportedSprimTypes() const {
   static const TfTokenVector types{HdPrimTypeTokens->camera,
       HdPrimTypeTokens->material,
       HdPrimTypeTokens->distantLight, HdPrimTypeTokens->sphereLight,
-      HdPrimTypeTokens->domeLight};
+      HdPrimTypeTokens->rectLight, HdPrimTypeTokens->domeLight};
   return types;
 }
 
@@ -6462,6 +6513,9 @@ HdSprim* HdMerlinRenderDelegate::CreateSprim(const TfToken& type_id,
   if (type_id == HdPrimTypeTokens->sphereLight) {
     return new HdMerlinDirectLight(sprim_id, impl_->bridge, merlin::LightType::Point);
   }
+  if (type_id == HdPrimTypeTokens->rectLight) {
+    return new HdMerlinDirectLight(sprim_id, impl_->bridge, merlin::LightType::Rect);
+  }
   if (type_id == HdPrimTypeTokens->domeLight) {
     return new HdMerlinDomeLight(sprim_id, impl_->bridge);
   }
@@ -6483,6 +6537,9 @@ HdSprim* HdMerlinRenderDelegate::CreateFallbackSprim(const TfToken& type_id) {
   }
   if (type_id == HdPrimTypeTokens->sphereLight) {
     return new HdMerlinDirectLight(SdfPath(), impl_->bridge, merlin::LightType::Point);
+  }
+  if (type_id == HdPrimTypeTokens->rectLight) {
+    return new HdMerlinDirectLight(SdfPath(), impl_->bridge, merlin::LightType::Rect);
   }
   if (type_id == HdPrimTypeTokens->domeLight) {
     return new HdMerlinDomeLight(SdfPath(), impl_->bridge);

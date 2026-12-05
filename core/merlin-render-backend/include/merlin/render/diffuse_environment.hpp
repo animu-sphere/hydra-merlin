@@ -23,6 +23,9 @@ struct DiffuseEnvironment {
 [[nodiscard]] Vec3 EvaluateDiffuseEnvironment(
     const DiffuseEnvironment& environment, const Vec3& normal);
 
+// Lambert SH for a uniform, unit-radiance white environment.
+[[nodiscard]] DiffuseEnvironment UniformDiffuseEnvironment();
+
 // The packaged StinsonBeach environment projected to SH. Embedded so Metal
 // SDK consumers get the same default fill without runtime asset discovery.
 // The CPU environment test verifies every coefficient against environment.hdr.

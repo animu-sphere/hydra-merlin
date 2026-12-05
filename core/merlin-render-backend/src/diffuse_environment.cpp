@@ -217,6 +217,12 @@ Vec3 EvaluateDiffuseEnvironment(const DiffuseEnvironment& environment,
   return result;
 }
 
+DiffuseEnvironment UniformDiffuseEnvironment() {
+  // The constant L=1 projects to 1/Y00 and the Lambert convolution leaves it unchanged.
+  const auto coefficient = static_cast<float>(1.0 / ShBasis(0.0, 0.0, 0.0)[0]);
+  return {1, 1, {Vec4{coefficient, coefficient, coefficient, 0.0F}}};
+}
+
 DiffuseEnvironment PackagedDiffuseEnvironment() {
   // environment.hdr SHA-256:
   // 4897697c757edc524dc9b7bcc692e8e05a7f02dbede3e30d2291dc0831dece17

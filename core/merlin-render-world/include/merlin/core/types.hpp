@@ -451,13 +451,23 @@ struct CameraDescriptor {
 enum class LightType { Directional,
   Point,
   Spot,
-  Dome };
+  Dome,
+  Rect };
 
 struct SpotLightCone {
   // Outer half-angle off the emission axis. Softness is the fraction of
   // that angle over which intensity falls to zero.
   float angle_degrees{90.0F};
   float softness{};
+};
+
+struct RectLightShape {
+  // Full extents in local X and Y. The source emits from the local -Z side.
+  float width{1.0F};
+  float height{1.0F};
+  bool normalize{};
+  float diffuse{1.0F};
+  float specular{1.0F};
 };
 
 struct LightDescriptor {
@@ -467,6 +477,7 @@ struct LightDescriptor {
   // Directional intensity is the face-on unit-albedo Lambert response, before
   // the renderer's lighting/output policy. Hosts convert source radiance units.
   // Point and spot intensity use the same response at one scene unit, on-axis.
+  // Rectangle intensity is emitted radiance divided by pi, before area normalization.
   float intensity{1.0F};
   // Directional lights emit along transformed local -Z; shading uses the
   // opposite transformed +Z vector toward the source.
@@ -475,6 +486,7 @@ struct LightDescriptor {
   SpotLightCone spot_cone;
   // Explicit Forward can select shadow-enabled directional lights.
   bool shadow_enabled{};
+  RectLightShape rect_shape;
 };
 
 struct RenderSettingsDescriptor {

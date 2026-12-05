@@ -40,7 +40,7 @@ material_fields = [("base_color", 0, 16), ("light_direction_intensity", 16, 16),
                    ("specular_factors", 688, 16), ("transmission_factors", 704, 16),
                    ("clip_to_world", 720, 64), ("spot_light_cones", 784, 128),
                    ("spot_light_inner_angles", 912, 32), ("world_to_shadow", 944, 64),
-                   ("shadow_parameters", 1008, 16)]
+                   ("shadow_parameters", 1008, 16), ("rect_lights", 1024, 384)]
 draw_fields = [("model_view_projection", 0, 64), ("normal_matrix_column0", 64, 16),
                ("normal_matrix_column1", 80, 16), ("normal_matrix_column2", 96, 16),
                ("feature_mask", 112, 4), ("prim_id", 116, 4), ("instance_id", 120, 4),
@@ -76,7 +76,7 @@ for stem, entry, stage in [
         assert [f["binding"]["index"] for f in fields] == [0, 1, 2, 3, 4]
         assert [f["type"]["elementCount"] for f in fields] == [3, 3, 4, 2, 4]
     else:
-        constants(parameter(data, source, "material_constants", "constantBuffer", 2), 1024, material_fields)
+        constants(parameter(data, source, "material_constants", "constantBuffer", 2), 1408, material_fields)
         parameter(data, source, "specular_environment", "shaderResource", 8, "texture")
         parameter(data, source, "forward_shadow_depth", "shaderResource", 11, "texture")
         assert re.search(r"depth2d<float, access::\w+> forward_shadow_depth_\d+", source)

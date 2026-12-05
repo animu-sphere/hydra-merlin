@@ -46,6 +46,10 @@ POINT_LIGHT_PHASES = tuple(f"point-light-{name}" for name in (
     "unlit", "area-fallback", "near", "far", "exposed", "restored", "disabled"))
 SPOT_LIGHT_PHASES = tuple(f"spot-light-{name}" for name in (
     "hard-edge", "soft-edge", "invalid-angle", "rotated-away", "restored", "disabled"))
+ENVIRONMENT_AREA_PHASES = tuple(f"environment-area-{name}" for name in (
+    "unlit", "rect-small", "rect-large", "rect-invalid-width", "rect-back",
+    "rect-restored", "uniform-mixed", "uniform-hidden", "uniform-dimmer",
+    "uniform-restored", "removed"))
 MOTION_PHASES = tuple(
     f"motion-{albedo}-{output}-{light}-{leg}-{index:02d}"
     for albedo in ("color", "white")
@@ -355,7 +359,8 @@ def main() -> None:
             shadow_reports.append(report)
         if shadow_reports[0] != shadow_reports[1]:
             raise ValueError("shadow camera depth or picking differs between presentation paths")
-        phases += OUTPUT_PHASES + LIGHT_SWITCH_PHASES + POINT_LIGHT_PHASES + SPOT_LIGHT_PHASES + shadow_phases
+        phases += (OUTPUT_PHASES + LIGHT_SWITCH_PHASES + POINT_LIGHT_PHASES +
+                   SPOT_LIGHT_PHASES + ENVIRONMENT_AREA_PHASES + shadow_phases)
 
     images = [
         compare_image(
