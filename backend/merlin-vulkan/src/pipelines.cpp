@@ -1149,7 +1149,9 @@ void Renderer::Impl::PreflightGeneratedMaterialPipelines(
     for (std::size_t i = 0; i < draw_records_.size(); ++i) {
       ++frame_counters_.mesh_cpu_draw_visit_count;
       const auto& draw = draw_records_[i];
-      if (material_records_[draw.material_index].module) {
+      const auto& material = material_records_[draw.material_index];
+      if (material.module && SupportsGeneratedMaterialGeometry(
+              *material.module, geometry_records_[draw.geometry_index])) {
         variants.emplace(draw.material_index,
             MakeDrawPipelineVariant(draw, snapshot).variant_key);
       }

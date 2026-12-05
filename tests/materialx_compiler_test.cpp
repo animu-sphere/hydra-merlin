@@ -205,6 +205,21 @@ int main(int argc, char** argv) {
   assert(HasDiagnostic(texcoord1,
       merlin::materialx::DiagnosticCode::UnsupportedInput));
 
+  constexpr auto texcoord_vector3_document = R"mtlx(<materialx version="1.39">
+  <nodegraph name="NG_texcoord3d">
+    <texcoord name="uv" type="vector3" />
+    <output name="out" type="vector3" nodename="uv" />
+  </nodegraph>
+</materialx>)mtlx";
+  options.renderable_path = "NG_texcoord3d/out";
+  const auto texcoord_vector3 = merlin::materialx::CompileMaterialFunction(
+      texcoord_vector3_document, options);
+  assert(!texcoord_vector3);
+  const auto& uv_type_error = FindDiagnostic(texcoord_vector3,
+      merlin::materialx::DiagnosticCode::UnsupportedInput);
+  assert(uv_type_error.input_name == "texcoord_0");
+  assert(uv_type_error.message.find("must have type vector2") != std::string::npos);
+
   constexpr auto image_document = R"mtlx(<?xml version="1.0"?>
 <materialx version="1.39">
   <nodegraph name="NG_image">
@@ -309,9 +324,9 @@ int main(int argc, char** argv) {
          "checker.png");
 
   auto changed_standard_surface_document = standard_surface_document;
-  const auto metalness = changed_standard_surface_document.find("0.35");
-  assert(metalness != std::string::npos);
-  changed_standard_surface_document.replace(metalness, 4U, "0.55");
+  const auto offset = changed_standard_surface_document.find("0.0, 0.0");
+  assert(offset != std::string::npos);
+  changed_standard_surface_document.replace(offset, 8U, "-0.5, 0.0");
   const auto changed_standard_surface =
       merlin::materialx::CompileMaterialFunction(
           changed_standard_surface_document, options);
