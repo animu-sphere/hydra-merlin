@@ -92,6 +92,12 @@ void Backend::Impl::CreateLibraryAndPipeline() {
   NSString* opaque_name = bindless_ ? @"merlin_fragment_opaque_argument_buffer"
                                     : @"merlin_fragment_opaque_conventional";
   opaque.fragmentFunction = [library_ newFunctionWithName:opaque_name];
+  if (!generated_material_artifacts_.empty()) {
+    generated_forward_descriptor_ = [descriptor copy];
+    generated_forward_descriptor_.fragmentFunction = nil;
+    generated_capture_descriptor_ = [opaque copy];
+    generated_capture_descriptor_.fragmentFunction = nil;
+  }
   opaque_scene_pipeline_ = [device_ newRenderPipelineStateWithDescriptor:opaque error:&error];
   if (!opaque_scene_pipeline_)
     throw render::RendererError(render::RendererErrorCode::BackendFailure,

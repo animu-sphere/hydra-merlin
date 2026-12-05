@@ -69,10 +69,17 @@ def verify_pass(path, material, capture):
     assert all(output["type"]["scalarType"] == "uint32" for output in outputs[1:]), path
 
 
-root = Path(sys.argv[1])
-for surface in ("standard-surface", "gltf-pbr", "open-pbr", "standard-surface-normalmap"):
+SURFACES = ("standard-surface", "gltf-pbr", "open-pbr", "standard-surface-normalmap")
+
+
+def verify_surface(root, surface):
     material = parameters(read_reflection(root / f"materialx-{surface}.metal.reflection.json"))
     verify_pass(root / f"materialx-forward-{surface}.metal", material, capture=False)
     verify_pass(root / f"materialx-opaque-{surface}.metal", material, capture=True)
+    return material
 
-print("Metal MaterialX Forward and opaque-capture binding layouts verified")
+
+if __name__ == "__main__":
+    for surface in SURFACES:
+        verify_surface(Path(sys.argv[1]), surface)
+    print("Metal MaterialX Forward and opaque-capture binding layouts verified")

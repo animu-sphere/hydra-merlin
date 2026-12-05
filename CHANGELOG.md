@@ -25,6 +25,10 @@ after its public API and release process are established.
   bindings. The Vulkan image gate reports MaterialX generation, first-use and
   warm timings and verifies reuse of generated pipelines and shader modules
   after material edits.
+- The native Metal API accepts registered generated MaterialX Forward and
+  opaque-capture libraries. The backend binds reflected material parameters
+  and textures, reuses pipelines after edits, and reports handwritten Forward
+  fallback when a draw cannot use the registered material.
 
 ### Fixed
 

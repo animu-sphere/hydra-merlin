@@ -333,15 +333,7 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
   if (offset_surfaces) {
     [encoder setDepthBias:1.0F slopeScale:1.0F clamp:0.0F];
   }
-  if (bindless_) {
-    [encoder setFragmentBuffer:frame.argument_buffer offset:0 atIndex:3];
-    for (const auto& [handle, texture] : textures_) {
-      (void)handle;
-      [encoder useResource:texture.texture
-                     usage:MTLResourceUsageRead
-                    stages:MTLRenderStageFragment];
-    }
-  }
+  bool argument_buffer_bound = false;
 
   const auto view_projection =
       render::MultiplyForwardMatrices(request.snapshot->projection, request.snapshot->view);
@@ -380,6 +372,18 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
   const bool use_surface_materials = render::UsesForwardSurfaceMaterials(display_mode);
   const auto surface_draw_count = blended ? blended_draws.size()
       : (render::DrawMeshSurfaces(display_mode) ? request.snapshot->draws.size() : 0);
+  const auto draw_geometry = [&](const Geometry& geometry) {
+    [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                        indexCount:geometry.index_count
+                         indexType:MTLIndexTypeUInt32
+                       indexBuffer:geometry.indices
+                 indexBufferOffset:0];
+    if (!opaque_capture) {
+      ++build.telemetry.draw_count;
+      build.telemetry.triangle_count += geometry.index_count / 3U;
+      ++build.telemetry.visible_primitive_count;
+    }
+  };
   for (std::size_t i = 0; i < surface_draw_count; ++i) {
     const auto draw_index = blended ? blended_draws[i] : i;
     const auto& draw = request.snapshot->draws[draw_index];
@@ -438,6 +442,20 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
         request.mesh_aov_ids, geometry_record.mesh, instance.instance);
     constants.prim_id = ids.prim_id;
     constants.instance_id = ids.instance_id;
+
+    if (use_surface_materials && material.module) {
+      const auto generated_pipeline = BindGeneratedMaterial(encoder, material,
+          geometry_record, pass, float_color, build);
+      if (generated_pipeline != nil) {
+        const auto material_constants = MakeMaterial(material, lighting, frame_policy);
+        [encoder setVertexBuffer:geometry->second.vertices offset:0 atIndex:0];
+        [encoder setVertexBytes:&constants length:sizeof(constants) atIndex:1];
+        [encoder setFragmentBytes:&constants length:sizeof(constants) atIndex:1];
+        [encoder setFragmentBytes:&material_constants length:sizeof(material_constants) atIndex:2];
+        draw_geometry(geometry->second);
+        continue;
+      }
+    }
 
     // Resolves one material texture binding to its native objects and its
     // argument-table slots. A binding whose resources are not resident drops
@@ -511,22 +529,6 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
     const auto opacity_map = resolve_texture(
         material.opacity_texture, MaterialFeature::OpacityTexture);
 
-    if (material.module && !opaque_capture) {
-      ++build.telemetry.generated_material_fallback_count;
-      build.telemetry.material_fallbacks.Record(
-          MaterialFallback::BasicMaterial);
-      MaterialDiagnostic diagnostic;
-      diagnostic.category = MaterialDiagnosticCategory::CacheIncompatible;
-      diagnostic.severity = DiagnosticSeverity::Warning;
-      diagnostic.fallback = MaterialFallback::BasicMaterial;
-      diagnostic.message =
-          "Metal generated-material execution is not registered; using "
-          "the basic material contract";
-      diagnostic.context.material_identity = material.module->key;
-      diagnostic.context.backend_target = "metal";
-      build.material_diagnostics.push_back(std::move(diagnostic));
-    }
-
     const bool use_gpu_scene = gpu_scene_ready && !material.module;
     auto material_constants = MakeMaterial(material, lighting, frame_policy);
     material_constants.normal_map_resource = {
@@ -538,6 +540,16 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
         emissive_map.texture_index, emissive_map.sampler_index,
         opacity_map.texture_index, opacity_map.sampler_index};
     [encoder setRenderPipelineState:use_gpu_scene ? scene_pipeline : draw_pipeline];
+    if (bindless_ && !argument_buffer_bound) {
+      [encoder setFragmentBuffer:frame.argument_buffer offset:0 atIndex:3];
+      for (const auto& [handle, texture] : textures_) {
+        (void)handle;
+        [encoder useResource:texture.texture
+                       usage:MTLResourceUsageRead
+                      stages:MTLRenderStageFragment];
+      }
+      argument_buffer_bound = true;
+    }
     [encoder setVertexBuffer:geometry->second.vertices offset:0 atIndex:0];
     [encoder setFragmentBytes:&material_constants
                        length:sizeof(material_constants)
@@ -594,16 +606,7 @@ void Backend::Impl::EncodeForwardMeshes(id<MTLRenderCommandEncoder> encoder,
       [encoder setFragmentTexture:opacity_map.texture atIndex:5];
       [encoder setFragmentSamplerState:opacity_map.sampler atIndex:5];
     }
-    [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
-                        indexCount:geometry->second.index_count
-                         indexType:MTLIndexTypeUInt32
-                       indexBuffer:geometry->second.indices
-                 indexBufferOffset:0];
-    if (!opaque_capture) {
-      ++build.telemetry.draw_count;
-      build.telemetry.triangle_count += geometry->second.index_count / 3U;
-      ++build.telemetry.visible_primitive_count;
-    }
+    draw_geometry(geometry->second);
   }
   if (offset_surfaces) {
     [encoder setDepthBias:0.0F slopeScale:0.0F clamp:0.0F];

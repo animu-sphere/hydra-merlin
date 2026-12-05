@@ -14,6 +14,7 @@ add_library(merlin-metal STATIC
   src/pipelines.mm
   src/resources.mm
   src/forward.mm
+  src/generated_material.mm
   src/gaussian.mm
   src/readback.mm
   src/gaussian_execution.mm

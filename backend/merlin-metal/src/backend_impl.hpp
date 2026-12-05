@@ -1,5 +1,7 @@
 #pragma once
 
+#include <merlin/core/material_abi.hpp>
+
 #include "backend_internal.hpp"
 
 namespace merlin::metal {
@@ -161,7 +163,23 @@ private:
         gpu_scene_draw_slot_indices;
     std::vector<GpuSceneCopy> gpu_scene_copies;
     std::vector<MaterialDiagnostic> material_diagnostics;
+    std::unordered_map<std::string, MaterialDiagnosticCategory> generated_capture_failures;
   };
+
+  struct RegisteredGeneratedMaterial {
+    GeneratedMaterialArtifact artifact;
+    MaterialTargetReflection reflection;
+    std::array<id<MTLLibrary>, 2> libraries{};
+    std::array<id<MTLRenderPipelineState>, 3> pipelines{};
+  };
+
+  void RegisterGeneratedMaterials();
+  id<MTLRenderPipelineState> GetGeneratedMaterialPipeline(RegisteredGeneratedMaterial& material,
+      bool capture, bool float_color, FrameBuild& build, MaterialDiagnosticCategory& failure);
+  id<MTLRenderPipelineState> BindGeneratedMaterial(
+      id<MTLRenderCommandEncoder> encoder, const extraction::MaterialRecord& material,
+      const extraction::GeometryRecord& geometry, render::ForwardMeshPass pass,
+      bool float_color, FrameBuild& build);
 
   bool RecordResidentSceneFailureThrough(std::uint64_t completion_value);
 
@@ -392,6 +410,9 @@ private:
   id<MTLTexture> disabled_specular_environment_;
   id<MTLTexture> disabled_opaque_scene_depth_;
   id<MTLRenderPipelineState> opaque_scene_pipeline_;
+  MTLRenderPipelineDescriptor* generated_forward_descriptor_;
+  MTLRenderPipelineDescriptor* generated_capture_descriptor_;
+  std::unordered_map<std::string, RegisteredGeneratedMaterial> generated_material_artifacts_;
   id<MTLRenderPipelineState> opaque_scene_gpu_scene_pipeline_;
   id<MTLRenderPipelineState> float_dome_pipeline_;
   std::array<id<MTLRenderPipelineState>, 2> mesh_display_pipelines_;

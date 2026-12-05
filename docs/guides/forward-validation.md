@@ -92,8 +92,25 @@ into the Metal Forward fragment and opaque capture pass. The reflection check
 matches parameter offsets and texture/sampler bindings against the standalone
 Metal-target artifacts and verifies the renderer bindings and attachment types
 in the composed shaders. These checks run under `-L materialx` on hosts with
-Slang and Python. Native Metal pipeline creation and image checks are tracked
-separately in the [support matrix](../reference/support-matrix.md).
+Slang and Python.
+
+In a Metal build with `MERLIN_ENABLE_MATERIALX=ON`, run the generated graph,
+reflection, Apple Metal library compilation, and native image gates:
+
+```sh
+ctest --test-dir build/metal -C Release -L materialx --output-on-failure
+```
+
+`merlin-metal-generated-material` compares all four fixtures with handwritten
+Forward on the device. It checks sRGB albedo, linear packed channels, tangent
+frames, recovery from a missing texture or UV0, and refraction through a
+handwritten draw over a generated backdrop. It requires exact depth and IDs,
+color within 2/255 per channel, and library and pipeline reuse after edits.
+The image comparison uses Metal API validation. On macOS 15 the shader
+instrumentation changed the handwritten argument-buffer normal samples used
+as the image reference. Use `-V` for generation time and the first and warm
+64×64 backend and GPU timings. See the [support matrix](../reference/support-matrix.md)
+for native execution evidence.
 
 Run the native Metal gate in a Metal build:
 

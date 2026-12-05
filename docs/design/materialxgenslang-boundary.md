@@ -353,16 +353,16 @@ resolve.
 
 ## Backend integration
 
-Vulkan Forward retains its existing geometry, lighting, attachment, residency,
-and synchronization structure. The integration point is limited to composing a
-generated material function into the renderer-owned fragment module:
+Forward retains its geometry, lighting, attachment, residency, and
+synchronization structure. The backend composes the generated material function
+into its renderer-owned fragment module:
 
 ```text
 renderer geometry/lighting/pass module
                 +
 generated material-evaluation module
                 =
-Vulkan Forward fragment pipeline
+backend Forward fragment pipeline
 ```
 
 `backend/merlin-vulkan` owns every Vulkan handle and concrete layout. Neither
@@ -376,11 +376,19 @@ artifact or resource, ABI/reflection/concrete-layout mismatch, or bindless
 selection falls back to the basic material with a structured diagnostic and
 frame evidence rather than being rendered through an incompatible layout.
 
-Metal execution is not implied by this boundary. The compile gate requires the
-same canonical module and ABI version to produce SPIR-V and Metal-target output,
-with semantically matching parameter/resource reflection and explicit
-diagnostics for unsupported target features. Each backend derives its own
-native layout from the common logical reflection.
+The compile gate requires the same canonical module and ABI version to produce
+SPIR-V and Metal-target output with semantically matching parameter and resource
+reflection. Each backend derives its native layout from that reflection.
+
+Metal registers the Forward and opaque-capture libraries by module key through
+`metal::BackendOptions::generated_material_artifacts`. Their material buffers,
+texture slots, and sampler slots share one reflected layout. The backend uses
+the conventional Forward vertex function, binds current material state for
+each draw, and caches libraries and pipelines by module and attachment layout.
+When the frame needs an opaque capture, the backend prepares both pipelines
+before drawing the generated material into either pass. An unavailable library
+or required pipeline selects handwritten Forward for both passes and records
+the recovery with the draw's material diagnostics.
 
 ## Validation
 

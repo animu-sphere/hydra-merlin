@@ -5,9 +5,9 @@
 namespace merlin::metal {
 
 Backend::Impl::Impl(const render::BackendCreateInfo& info, BackendOptions options)
-    : owner_(++g_owner), options_(options),
-      texture_slots_(options.texture_capacity),
-      sampler_slots_(options.sampler_capacity) {
+    : owner_(++g_owner), options_(std::move(options)),
+      texture_slots_(options_.texture_capacity),
+      sampler_slots_(options_.sampler_capacity) {
   @autoreleasepool {
     if (info.frames_in_flight == 0 || info.frames_in_flight > 8) {
       throw render::RendererError(render::RendererErrorCode::InvalidRequest,
@@ -70,6 +70,7 @@ Backend::Impl::Impl(const render::BackendCreateInfo& info, BackendOptions option
       throw render::RendererError(render::RendererErrorCode::ResourceExhausted,
           "create Metal fallback texture bindings", "newTexture returned nil");
     }
+    RegisterGeneratedMaterials();
     CreateLibraryAndPipeline();
     CreateDepthState();
     CreateHeap();
@@ -139,7 +140,7 @@ Backend::Impl::Impl(const render::BackendCreateInfo& info, BackendOptions option
     capabilities_.external_presentation = layer_ != nil;
     capabilities_.cpu_readback = true;
     capabilities_.validation_enabled = info.enable_validation;
-    capabilities_.generated_materials = false;
+    capabilities_.generated_materials = !generated_material_artifacts_.empty();
     capabilities_.limits.max_image_dimension_2d = 16384;
     capabilities_.limits.max_frames_in_flight = info.frames_in_flight;
     capabilities_.limits.sampled_image_slots = options_.texture_capacity;
@@ -714,7 +715,7 @@ AovImageLease::AovImageLease(AovImageLease&& other) noexcept
 }
 
 Backend::Backend(const render::BackendCreateInfo& info, BackendOptions options)
-    : impl_(std::make_unique<Impl>(info, options)) {
+    : impl_(std::make_unique<Impl>(info, std::move(options))) {
 }
 
 Backend::~Backend() = default;
@@ -776,7 +777,7 @@ render::RenderResult Backend::Resolve(render::CompletionToken token,
 }
 
 BackendFactory::BackendFactory(BackendOptions options)
-    : options_(options) {
+    : options_(std::move(options)) {
 }
 
 render::BackendKind BackendFactory::kind() const noexcept {
