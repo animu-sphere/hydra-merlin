@@ -396,7 +396,7 @@ void VerifyModuleAgainstTargets(const merlin::MaterialModule& module,
 } // namespace
 
 int main(int argc, char** argv) {
-  assert(argc == 14);
+  assert(argc == 17);
   const auto* prototype_document = argv[1];
   const auto* standard_surface_document = argv[2];
   const auto* data_root = argv[3];

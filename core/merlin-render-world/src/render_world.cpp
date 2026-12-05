@@ -312,22 +312,12 @@ void ValidateMaterialParameters(const MaterialDescriptor& descriptor) {
   validate_layout(module.parameters.entries, false);
   validate_layout(module.resources.entries, true);
 
-  constexpr auto supported_inputs =
-      MaterialInputRequirement::PositionObject |
-      MaterialInputRequirement::PositionWorld |
-      MaterialInputRequirement::NormalObject |
-      MaterialInputRequirement::NormalWorld |
-      MaterialInputRequirement::Texcoord0;
-  constexpr auto supported_results =
-      MaterialResultField::BaseColor | MaterialResultField::Metalness |
-      MaterialResultField::SpecularRoughness |
-      MaterialResultField::ShadingNormal;
   const auto input_bits = static_cast<std::uint32_t>(
       module.requirements.inputs);
   const auto result_bits = static_cast<std::uint32_t>(
       module.requirements.results);
-  if ((input_bits & ~static_cast<std::uint32_t>(supported_inputs)) != 0U ||
-      (result_bits & ~static_cast<std::uint32_t>(supported_results)) != 0U) {
+  if ((input_bits & ~static_cast<std::uint32_t>(kAllMaterialInputRequirements)) != 0U ||
+      (result_bits & ~static_cast<std::uint32_t>(kAllMaterialResultFields)) != 0U) {
     throw std::invalid_argument(
         "material module requirements contain unknown bits");
   }

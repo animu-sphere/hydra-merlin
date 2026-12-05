@@ -113,7 +113,8 @@ void VerifyNamesAreStableAndDistinct() {
       MaterialInputRequirement::PositionWorld,
       MaterialInputRequirement::NormalObject,
       MaterialInputRequirement::NormalWorld,
-      MaterialInputRequirement::Texcoord0};
+      MaterialInputRequirement::Texcoord0,
+      MaterialInputRequirement::TangentFrame};
   names.clear();
   for (const auto input : kInputs) {
     assert(names.insert(merlin::MaterialInputRequirementName(input)).second);

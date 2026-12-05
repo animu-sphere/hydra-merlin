@@ -144,6 +144,14 @@ handwritten Forward and emits a material diagnostic naming `texcoord_0`.
 Meshes with valid UV0 can use the same material's generated pipeline in that
 frame.
 
+A module with a direct `normalmap` reflects a `TangentFrame` requirement and
+defines `MERLIN_MATERIAL_INPUT_TANGENT_FRAME` for the composing shader.
+The renderer supplies `normalWorld`, `tangentWorld`, and `bitangentWorld`
+from the shared surface frame. The tangent and bitangent are unit vectors
+with the renderer's handedness and facing already applied. Zero axes signal
+an unusable frame, so the map uses the base shading normal. Forward applies
+its hemisphere rule to the evaluated result.
+
 `merlin/core/material_abi.hpp` owns the agreement itself, in Core and without a
 MaterialX, Slang, or backend type. It separates the two questions a consumer of
 a generated module has to ask. Whether the consumer can use the module is
@@ -203,9 +211,11 @@ values on those inputs report an unsupported-input diagnostic. A host can
 apply the diagnosed fallback using the existing material policy.
 
 `convert` may be supported as an implementation helper without expanding the
-public coverage claim. Normal input may initially use an already constructed
-shading normal. Tangent-space normal mapping follows the shared
-[surface geometry contract](surface-geometry.md), which owns the tangent frame
+public coverage claim. A surface normal input accepts an already constructed
+world-space normal or a direct MaterialX library `normalmap` using the
+renderer-provided frame and scalar or vector2 scale. Use linear texture data
+for normal maps, such as an `image` of type `vector3` bound as UNORM.
+The [surface geometry contract](surface-geometry.md) owns the tangent frame
 and facing rules.
 
 The following are outside the bounded feature contract:
@@ -213,7 +223,8 @@ The following are outside the bounded feature contract:
 - full surface-model lighting closures, arbitrary documents, or broad procedural nodes;
 - coat, transmission, subsurface, sheen, anisotropy, displacement, or volume;
 - multiple-UV-set completeness, advanced color management, or production IBL;
-- tangent-space normal maps, alpha and emissive graph outputs, or UV transforms beyond `place2d`;
+- height-based `bump`, authored `normalmap` frame overrides, alpha and emissive
+  graph outputs, or UV transforms beyond `place2d`;
 - asynchronous compilation, prewarming, or pipeline libraries;
 - Visibility Buffer integration;
 - DCC-specific search-path compatibility; or
@@ -414,7 +425,7 @@ The boundary is validated when all of the following hold:
 
 ## Extension boundary
 
-Broader Standard Surface, UV transforms, tangent-space normal maps, opacity and
+Broader Standard Surface, UV transforms, height-based bump maps, opacity and
 emissive behavior, environment lighting, asynchronous compilation, prewarming,
 texture/sampler residency, runtime parameter-only updates, shader sharing, mip
 and gradient quality, and Forward/Visibility parity extend this boundary without

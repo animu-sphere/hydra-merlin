@@ -7,6 +7,10 @@ struct MerlinMaterialXStandardSurfaceTestInput
 {
     float3 normal_world : NORMAL;
     float2 texcoord_0 : TEXCOORD0;
+#if defined(MERLIN_MATERIAL_INPUT_TANGENT_FRAME)
+    float3 tangent_world : TANGENT;
+    float3 bitangent_world : BINORMAL;
+#endif
 };
 
 [shader("fragment")]
@@ -16,6 +20,10 @@ float4 merlin_materialx_standard_surface_test_fragment(
     MaterialInputs material_inputs = {};
     material_inputs.normalWorld = input.normal_world;
     material_inputs.texcoord_0 = input.texcoord_0;
+#if defined(MERLIN_MATERIAL_INPUT_TANGENT_FRAME)
+    material_inputs.tangentWorld = input.tangent_world;
+    material_inputs.bitangentWorld = input.bitangent_world;
+#endif
     MaterialResult material = evaluateMaterial(material_inputs);
     float reflected = dot(material.shading_normal, input.normal_world);
     return float4(material.base_color,
