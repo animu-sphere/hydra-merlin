@@ -55,6 +55,11 @@ The Vulkan fixture compares sampled colors for both `place2d` operation orders
 after parameter edits, checks sRGB decoding for a caller-bound sRGB texture,
 and verifies generated and UV0 fallback draws sharing one material. It checks
 pipeline reuse after UV placement edits and resource or geometry restoration.
+The glTF PBR and OpenPBR fixtures compare whole Vulkan Forward images with
+handwritten materials using the same factors. They cover sRGB base color,
+glTF's linear G/B roughness and metallic channels, and OpenPBR base weight.
+They require exact depth and IDs, color within 2/255 per channel, and zero
+new pipelines after edits to the packed texture or OpenPBR parameters.
 
 Run the native Metal gate in a Metal build:
 

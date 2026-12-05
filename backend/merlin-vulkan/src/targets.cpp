@@ -212,10 +212,13 @@ void Renderer::Impl::CreateTarget(std::uint32_t width, std::uint32_t height,
         "create material pipeline layout");
     for (const auto& [module_key, descriptor_layout] :
         generated_descriptor_set_layouts_) {
+      const std::array generated_layouts{
+          descriptor_layout, environment_descriptor_set_layout_};
       VkPipelineLayoutCreateInfo generated_layout_info{
           VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-      generated_layout_info.setLayoutCount = 1;
-      generated_layout_info.pSetLayouts = &descriptor_layout;
+      generated_layout_info.setLayoutCount =
+          static_cast<std::uint32_t>(generated_layouts.size());
+      generated_layout_info.pSetLayouts = generated_layouts.data();
       generated_layout_info.pushConstantRangeCount = 1;
       generated_layout_info.pPushConstantRanges = &push_range;
       VkPipelineLayout generated_layout{};

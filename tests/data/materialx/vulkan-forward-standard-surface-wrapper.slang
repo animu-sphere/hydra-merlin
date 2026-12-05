@@ -1,11 +1,15 @@
-#include "materialx-standard-surface.slang"
+#ifndef MERLIN_MATERIAL_MODULE
+#define MERLIN_MATERIAL_MODULE "materialx-standard-surface.slang"
+#endif
+#include MERLIN_MATERIAL_MODULE
+#define MERLIN_FORWARD_SCENE_SET 1
 #include "forward-common.slang"
 
-// The generated module occupies binding 0 for its parameter block and
-// bindings 1/2 for the texture/sampler pair. Binding ownership stays in this
-// renderer wrapper; the graph-only generated source declares none.
+// Renderer-owned bindings follow conventional Forward. The generated
+// module's parameters and textures occupy the remaining set 0 bindings.
 [[vk::binding(31, 0)]]
 ConstantBuffer<MaterialConstants> material_constants;
+[[vk::binding(0, 1)]] Texture2D<float4> specular_environment;
 
 [shader("fragment")]
 ForwardFragmentOutput merlin_materialx_standard_surface_forward_fragment(
@@ -22,9 +26,13 @@ ForwardFragmentOutput merlin_materialx_standard_surface_forward_fragment(
     surface.shading_normal =
         ResolveShadingNormal(surface, material.shading_normal);
     return MakeForwardFragmentOutput(
-        ShadeForwardSurface(
+        ShadeEvaluatedForward(
+            input,
             surface,
             material_constants,
             float4(material.base_color, input.color.a),
-            draw_constants));
+            float2(material.metalness, material.specular_roughness),
+            DefaultEmissiveSample(material_constants),
+            draw_constants,
+            specular_environment));
 }

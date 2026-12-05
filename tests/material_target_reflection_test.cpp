@@ -25,6 +25,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -395,7 +396,7 @@ void VerifyModuleAgainstTargets(const merlin::MaterialModule& module,
 } // namespace
 
 int main(int argc, char** argv) {
-  assert(argc == 8);
+  assert(argc == 14);
   const auto* prototype_document = argv[1];
   const auto* standard_surface_document = argv[2];
   const auto* data_root = argv[3];
@@ -461,6 +462,13 @@ int main(int argc, char** argv) {
   VerifyModuleAgainstTargets(standard_surface_module,
       ReadTargetReflection(argv[6], "spirv"),
       ReadTargetReflection(argv[7], "metal"));
+  for (int argument = 8; argument < argc; argument += 3) {
+    const auto surface = Compile(argv[argument], data_root, "material",
+        std::filesystem::path(argv[argument]).filename().string());
+    VerifyModuleAgainstTargets(surface.module->logical_module,
+        ReadTargetReflection(argv[argument + 1], "spirv"),
+        ReadTargetReflection(argv[argument + 2], "metal"));
+  }
 
   std::cout << "material target reflection agreement ok\n";
   return 0;

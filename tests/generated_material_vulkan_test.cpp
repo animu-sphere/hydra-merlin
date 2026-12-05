@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -51,13 +52,165 @@ void Require(bool condition, const char* message) {
   }
 }
 
+enum class PbrSurface { Gltf, OpenPbr };
+
+merlin::vulkan::GeneratedMaterialArtifact PbrArtifact(PbrSurface surface,
+    const merlin::materialx::MaterialFunctionModule& module, const char* path) {
+  using Type = merlin::MaterialValueType;
+  merlin::vulkan::GeneratedMaterialArtifact artifact;
+  artifact.module_key = module.module_key;
+  artifact.fragment = path;
+  artifact.fragment_entry_point = "merlin_materialx_standard_surface_forward_fragment";
+  artifact.reflection = {"spirv", {artifact.fragment_entry_point},
+      module.logical_module.parameters, module.logical_module.resources};
+  const auto parameter = [&](std::string name, Type type, std::uint32_t offset) {
+    artifact.parameter_bindings.push_back({std::move(name), type, 1, offset, 0});
+  };
+  // Offsets and descriptor indices are from the Vulkan Forward fixture reflection.
+  const auto image = [&](const std::string& name, std::uint32_t layer,
+                         std::uint32_t defaults, std::uint32_t binding) {
+    parameter(name + "_layer", Type::Integer, layer);
+    parameter(name + "_default", Type::Float3, defaults);
+    parameter(name + "_uaddressmode", Type::Integer, defaults + 12);
+    parameter(name + "_vaddressmode", Type::Integer, defaults + 16);
+    parameter(name + "_filtertype", Type::Integer, defaults + 20);
+    parameter(name + "_framerange", Type::Integer, defaults + 24);
+    parameter(name + "_frameoffset", Type::Integer, defaults + 28);
+    parameter(name + "_frameendaction", Type::Integer, defaults + 32);
+    parameter(name + "_uv_scale", Type::Float2, defaults + 40);
+    parameter(name + "_uv_offset", Type::Float2, defaults + 48);
+    artifact.resource_bindings.push_back(
+        {name + "_file", Type::CombinedTextureSampler, 1, binding, binding + 1});
+  };
+  if (surface == PbrSurface::Gltf) {
+    artifact.parameter_buffer_size = 176;
+    parameter("uv_index", Type::Integer, 0);
+    image("albedo", 4, 16, 1);
+    image("metallic_roughness", 72, 80, 3);
+    parameter("tinted_albedo_in2", Type::Float3, 144);
+    parameter("metallic_channel_index", Type::Integer, 156);
+    parameter("roughness_channel_index", Type::Integer, 160);
+  } else {
+    artifact.parameter_buffer_size = 96;
+    parameter("base_weight", Type::Float, 0);
+    parameter("base_metalness", Type::Float, 4);
+    parameter("specular_roughness", Type::Float, 8);
+    parameter("uv_index", Type::Integer, 12);
+    image("albedo", 16, 32, 1);
+  }
+  return artifact;
+}
+
+void VerifyPbrForward(merlin::vulkan::Renderer& renderer,
+    const merlin::vulkan::ShaderPaths& shaders, const merlin::MeshDescriptor& mesh,
+    const merlin::materialx::MaterialFunctionModule& module, PbrSurface surface) {
+  merlin::RenderWorld world;
+  merlin::extraction::SceneExtractor extractor;
+  merlin::TextureDescriptor albedo;
+  albedo.width = albedo.height = 1;
+  albedo.format = merlin::TextureFormat::Rgba8Srgb;
+  albedo.pixels = {128, 64, 192, 255};
+  const auto albedo_handle = world.CreateTexture(albedo);
+  const auto sampler = world.CreateSampler({});
+  merlin::MaterialDescriptor reference;
+  reference.features = merlin::MaterialFeature::DirectionalLight |
+      merlin::MaterialFeature::ForwardSpecular;
+  const bool gltf = surface == PbrSurface::Gltf;
+  // All three test channels are above the linear segment of the sRGB curve.
+  const auto decode_srgb = [](std::uint8_t channel) {
+    return std::pow((channel / 255.0F + 0.055F) / 1.055F, 2.4F);
+  };
+  reference.parameters.base_color = {decode_srgb(128) * 0.8F,
+      decode_srgb(64) * (gltf ? 0.6F : 0.8F),
+      decode_srgb(192) * (gltf ? 0.4F : 0.8F), 1.0F};
+  reference.parameters.metallic = gltf ? 192.0F / 255 : 0.6F;
+  reference.parameters.roughness = gltf ? 96.0F / 255 : 0.4F;
+  auto generated = reference;
+  generated.module = module.logical_module;
+  generated.generated_parameters = module.parameter_defaults;
+  generated.generated_resources.key = module.resource_key;
+  generated.generated_resources.entries = {{"albedo_file",
+      merlin::MaterialValueType::CombinedTextureSampler, {{albedo_handle, sampler}}}};
+  merlin::TextureDescriptor packed = albedo;
+  packed.format = merlin::TextureFormat::Rgba8Unorm;
+  packed.pixels = {255, 96, 192, 255};
+  merlin::TextureHandle packed_handle;
+  if (gltf) {
+    packed_handle = world.CreateTexture(packed);
+    generated.generated_resources.entries.push_back({"metallic_roughness_file",
+        merlin::MaterialValueType::CombinedTextureSampler, {{packed_handle, sampler}}});
+  }
+
+  // The generated draw must read the factors from its own graph.
+  generated.parameters.base_color = {1.0F, 0.0F, 1.0F, 1.0F};
+  generated.parameters.metallic = 1.0F;
+  generated.parameters.roughness = 0.9F;
+  const auto material = world.CreateMaterial(generated);
+  merlin::InstanceDescriptor instance;
+  instance.mesh = world.CreateMesh(mesh);
+  instance.material = material;
+  world.CreateInstance(instance);
+  extractor.SetActiveCamera(world.CreateCamera({}));
+  merlin::LightDescriptor light;
+  light.intensity = 0.6F;
+  world.CreateLight(light);
+  const auto render = [&] {
+    extractor.Apply(world, world.Commit());
+    return renderer.Render(*extractor.snapshot(), 64, 64, shaders);
+  };
+  const auto compare = [&](const merlin::vulkan::RenderResult& result) {
+    Require(result.counters.generated_material_draw_count == 1 &&
+                result.counters.generated_material_fallback_count == 0 &&
+                result.material_diagnostics.empty(),
+        "PBR surface did not execute the generated Vulkan pipeline");
+    world.UpdateMaterial(material, reference);
+    const auto expected = render();
+    Require(result.depth.pixels == expected.depth.pixels &&
+                result.prim_id.pixels == expected.prim_id.pixels &&
+                result.instance_id.pixels == expected.instance_id.pixels &&
+                result.color.pixels.size() == expected.color.pixels.size() &&
+                std::equal(result.color.pixels.begin(), result.color.pixels.end(),
+                    expected.color.pixels.begin(), [](auto actual, auto wanted) {
+                      return Near(actual, wanted);
+                    }),
+        "generated PBR surface disagrees with handwritten Forward");
+    world.UpdateMaterial(material, generated);
+  };
+  const auto first = render();
+  compare(first);
+
+  if (gltf) {
+    packed.pixels = {255, 200, 0, 255};
+    world.UpdateTexture(packed_handle, packed);
+    reference.parameters.roughness = 200.0F / 255;
+  } else {
+    for (auto& entry : generated.generated_parameters.entries) {
+      if (entry.name == "base_metalness") {
+        entry.values.at(0) = 0.0F;
+      } else if (entry.name == "specular_roughness") {
+        entry.values.at(0) = 0.75F;
+      }
+    }
+    generated.generated_parameters.key = "sha256:edited-open-pbr-parameters";
+    world.UpdateMaterial(material, generated, merlin::ChangeAspect::MaterialParameters);
+    reference.parameters.roughness = 0.75F;
+  }
+  reference.parameters.metallic = 0.0F;
+  const auto changed = render();
+  Require(changed.counters.pipeline_creation_count == 0 &&
+              changed.color.pixels != first.color.pixels,
+      "PBR edit did not change the image on the cached generated pipeline");
+  compare(changed);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 9) {
+  if (argc != 13) {
     std::cerr << "usage: generated_material_vulkan_test "
                  "SHADER_DIR DOCUMENT DATA_ROOT ARTIFACT_SPV "
-                 "STANDARD_DOCUMENT STANDARD_ARTIFACT_SPV ENVIRONMENT IMAGE_DIR\n";
+                 "STANDARD_DOCUMENT STANDARD_ARTIFACT_SPV ENVIRONMENT IMAGE_DIR "
+                 "GLTF_DOCUMENT GLTF_SPV OPENPBR_DOCUMENT OPENPBR_SPV\n";
     return 1;
   }
 
@@ -77,6 +230,13 @@ int main(int argc, char** argv) {
       ReadFile(argv[5]), standard_options);
   assert(standard);
   assert(standard.diagnostics.empty());
+  auto pbr_options = standard_options;
+  pbr_options.renderable_path = "material";
+  pbr_options.source_document = "gltf-pbr.mtlx";
+  const auto gltf = merlin::materialx::CompileMaterialFunction(ReadFile(argv[9]), pbr_options);
+  pbr_options.source_document = "open-pbr.mtlx";
+  const auto open_pbr = merlin::materialx::CompileMaterialFunction(ReadFile(argv[11]), pbr_options);
+  Require(gltf && open_pbr, "PBR fixture compilation failed");
 
   merlin::vulkan::GeneratedMaterialArtifact artifact;
   artifact.module_key = compiled.module->module_key;
@@ -141,6 +301,10 @@ int main(int argc, char** argv) {
       merlin::vulkan::DescriptorBackendRequest::Conventional;
   renderer_options.generated_material_artifacts.push_back(artifact);
   renderer_options.generated_material_artifacts.push_back(standard_artifact);
+  renderer_options.generated_material_artifacts.push_back(
+      PbrArtifact(PbrSurface::Gltf, *gltf.module, argv[10]));
+  renderer_options.generated_material_artifacts.push_back(
+      PbrArtifact(PbrSurface::OpenPbr, *open_pbr.module, argv[12]));
   std::optional<merlin::vulkan::Renderer> renderer;
   try {
     renderer.emplace(std::move(renderer_options));
@@ -480,6 +644,8 @@ int main(int argc, char** argv) {
   image_material.generated_parameters.key = "sha256:forward-image-white";
   merlin::tests::RunForwardImageFixture(*renderer, shaders, image_material,
       std::filesystem::path(argv[8]) / "white");
+  VerifyPbrForward(*renderer, shaders, mesh, *gltf.module, PbrSurface::Gltf);
+  VerifyPbrForward(*renderer, shaders, mesh, *open_pbr.module, PbrSurface::OpenPbr);
   assert(renderer->statistics().validation_messages == 0);
   return 0;
 }

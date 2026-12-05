@@ -939,33 +939,18 @@ bool SampleForwardOpaqueScene(ForwardVertexOutput input, DrawConstants draw,
 #endif
 
 [ForceInline]
-float4 ShadeForward(
+float4 ShadeEvaluatedForward(
     ForwardVertexOutput input,
-    bool front_facing,
+    SurfaceGeometry surface,
     MaterialConstants material,
-    float4 texture_sample,
-    float4 normal_sample,
+    float4 base_color,
     float2 scalar_factors,
     float3 emissive_sample,
-    float opacity_sample,
     DrawConstants draw,
     Texture2D<float4> specular_environment,
     bool opaque_capture = false,
     bool sample_opaque_scene = true)
 {
-    if (material.surface_policy.w == 1.0f)
-        return (draw.feature_mask & kGeometryColorFlag) != 0u
-            ? input.display_color : float4(0.5f, 0.5f, 0.5f, 1.0f);
-    if (material.surface_policy.w == 2.0f)
-        return float4(0.3f, 0.3f, 0.3f, 1.0f);
-    SurfaceGeometry surface = BuildForwardSurface(
-        input, front_facing, material, normal_sample, draw);
-    float4 base_color = input.color;
-    if (HasBaseColorTexture(draw))
-    {
-        base_color *= texture_sample;
-    }
-    base_color.a *= opacity_sample;
     ForwardSpecularSurface glossy = (ForwardSpecularSurface)0;
     float3 environment_specular = float3(0.0f);
     float3 transmitted = float3(0.0f);
@@ -1027,8 +1012,40 @@ float4 ShadeForward(
     return shaded;
 }
 
-// Generated wrappers retain the diffuse lighting profile until their material
-// contract explicitly adopts the handwritten specular lobe.
+[ForceInline]
+float4 ShadeForward(
+    ForwardVertexOutput input,
+    bool front_facing,
+    MaterialConstants material,
+    float4 texture_sample,
+    float4 normal_sample,
+    float2 scalar_factors,
+    float3 emissive_sample,
+    float opacity_sample,
+    DrawConstants draw,
+    Texture2D<float4> specular_environment,
+    bool opaque_capture = false,
+    bool sample_opaque_scene = true)
+{
+    if (material.surface_policy.w == 1.0f)
+        return (draw.feature_mask & kGeometryColorFlag) != 0u
+            ? input.display_color : float4(0.5f, 0.5f, 0.5f, 1.0f);
+    if (material.surface_policy.w == 2.0f)
+        return float4(0.3f, 0.3f, 0.3f, 1.0f);
+    SurfaceGeometry surface = BuildForwardSurface(
+        input, front_facing, material, normal_sample, draw);
+    float4 base_color = input.color;
+    if (HasBaseColorTexture(draw))
+    {
+        base_color *= texture_sample;
+    }
+    base_color.a *= opacity_sample;
+    return ShadeEvaluatedForward(input, surface, material, base_color,
+        scalar_factors, emissive_sample, draw, specular_environment,
+        opaque_capture, sample_opaque_scene);
+}
+
+// Color-only modules consume the diffuse lighting profile.
 [ForceInline]
 float4 ShadeForwardSurface(SurfaceGeometry surface, MaterialConstants material,
     float4 base_color, DrawConstants draw)

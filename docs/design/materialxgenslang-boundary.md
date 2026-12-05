@@ -123,9 +123,9 @@ The following remain backend-owned or deliberately extensible:
 - MaterialX document paths and node-specific C++ types.
 
 The current compiler returns raw supported graph outputs or a renderer-owned
-minimum `MaterialResult` from `evaluateMaterial(MaterialInputs)`. The Standard
-Surface adapter evaluates only the accepted upstream graph slice and does not
-invoke MaterialX lighting closures. Typed parameter/resource state and the Core
+minimum `MaterialResult` from `evaluateMaterial(MaterialInputs)`. Surface
+evaluation reads the accepted upstream graph slice. The renderer applies its
+own lighting to the result. Typed parameter/resource state and the Core
 module reference cross the host-neutral boundary separately. Registered
 parameter-only and resource-bearing SPIR-V artifacts execute through Vulkan
 Forward after the
@@ -185,9 +185,22 @@ Required node and data coverage is intentionally narrow:
 
 - constant and color values;
 - image, texcoord, and normal inputs;
-- multiply, add, and mix; and
-- Standard Surface `base`, `base_color`, `metalness`,
-  `specular_roughness`, and `normal`.
+- multiply, add, mix, and channel `extract` for packed textures.
+
+An explicit surface node, a surface graph output, or a `surfacematerial`
+with a single surface connection can select one of these input sets. Surface
+base weight, where present, multiplies the evaluated base color.
+
+| MaterialX surface | Base weight | Base color | Metalness | Roughness | World-space normal |
+| --- | --- | --- | --- | --- | --- |
+| `standard_surface` | `base` | `base_color` | `metalness` | `specular_roughness` | `normal` |
+| `gltf_pbr` | Implicit 1 | `base_color` | `metallic` | `roughness` | `normal` |
+| `open_pbr_surface` | `base_weight` | `base_color` | `base_metalness` | `specular_roughness` | `geometry_normal` |
+
+For glTF PBR and OpenPBR, an authored literal matching the standard library
+default can restate an input outside the subset. Connections and non-default
+values on those inputs report an unsupported-input diagnostic. A host can
+apply the diagnosed fallback using the existing material policy.
 
 `convert` may be supported as an implementation helper without expanding the
 public coverage claim. Normal input may initially use an already constructed
@@ -197,10 +210,10 @@ and facing rules.
 
 The following are outside the bounded feature contract:
 
-- complete Standard Surface, arbitrary documents, or broad procedural nodes;
+- full surface-model lighting closures, arbitrary documents, or broad procedural nodes;
 - coat, transmission, subsurface, sheen, anisotropy, displacement, or volume;
 - multiple-UV-set completeness, advanced color management, or production IBL;
-- tangent-space normal maps, opacity/emissive quality, or UV transforms;
+- tangent-space normal maps, alpha and emissive graph outputs, or UV transforms beyond `place2d`;
 - asynchronous compilation, prewarming, or pipeline libraries;
 - Visibility Buffer integration;
 - DCC-specific search-path compatibility; or
@@ -345,7 +358,9 @@ Vulkan Forward fragment pipeline
 Core nor `material/merlin-materialx` stores a Vulkan object or binding number.
 
 The accepted execution slice supports registered parameter blocks and
-texture/sampler resources under conventional descriptors. A missing/corrupt
+texture/sampler resources under conventional descriptors. When Forward
+specular is enabled, the surface wrapper supplies evaluated metalness and
+roughness to the same lighting policy as handwritten Forward. A missing/corrupt
 artifact or resource, ABI/reflection/concrete-layout mismatch, or bindless
 selection falls back to the basic material with a structured diagnostic and
 frame evidence rather than being rendered through an incompatible layout.

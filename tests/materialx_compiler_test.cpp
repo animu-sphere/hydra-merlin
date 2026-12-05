@@ -15,6 +15,7 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -70,10 +71,64 @@ bool HasDependency(
   return false;
 }
 
+void VerifyPbrSurface(const char* document_path, const char* output_path,
+    const char* data_root, std::string_view category,
+    std::string_view unsupported_default, std::string_view unsupported_edit,
+    std::string_view unsupported_input, std::size_t resource_count) {
+  auto document = ReadFile(document_path);
+  merlin::materialx::CompileOptions options;
+  options.library_search_paths.emplace_back(data_root);
+  const auto material = merlin::materialx::CompileMaterialFunction(document, options);
+  for (const auto& diagnostic : material.diagnostics) {
+    std::cerr << diagnostic.element_path << ": " << diagnostic.message << '\n';
+  }
+  assert(material && material.diagnostics.empty());
+  assert(material.module->output_type == "material_result");
+  assert(material.module->logical_module.resources.entries.size() == resource_count);
+  assert(material.module->logical_module.requirements.inputs ==
+        (merlin::MaterialInputRequirement::Texcoord0 |
+         merlin::MaterialInputRequirement::NormalWorld));
+  assert(material.module->logical_module.requirements.results ==
+        (merlin::MaterialResultField::BaseColor | merlin::MaterialResultField::Metalness |
+         merlin::MaterialResultField::SpecularRoughness | merlin::MaterialResultField::ShadingNormal));
+  assert(material.module->source.find("tangentWorld") == std::string::npos);
+
+  options.renderable_path = "surface";
+  const auto direct = merlin::materialx::CompileMaterialFunction(document, options);
+  assert(direct && direct.module->module_key == material.module->module_key);
+  options.renderable_path = "material";
+  auto parameter_edit = document;
+  const auto weight = parameter_edit.find("0.8");
+  assert(weight != std::string::npos);
+  parameter_edit.replace(weight, 3, "0.5");
+  const auto edited = merlin::materialx::CompileMaterialFunction(parameter_edit, options);
+  assert(edited && edited.module->module_key == material.module->module_key);
+  assert(edited.module->instance_key != material.module->instance_key);
+  assert(edited.module->resource_key == material.module->resource_key);
+
+  const auto input = document.find(unsupported_default);
+  assert(input != std::string::npos);
+  document.replace(input, unsupported_default.size(), unsupported_edit);
+  const auto rejected = merlin::materialx::CompileMaterialFunction(document, options);
+  assert(!rejected);
+  const auto& diagnostic = FindDiagnostic(rejected,
+      merlin::materialx::DiagnosticCode::UnsupportedInput);
+  assert(diagnostic.element_path == "surface");
+  assert(diagnostic.node_category == category && diagnostic.input_name == unsupported_input);
+
+  std::ofstream output(output_path, std::ios::binary);
+  output << material.module->source;
+  assert(output);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-  assert(argc == 6);
+  assert(argc == 10);
+  VerifyPbrSurface(argv[6], argv[7], argv[2], "gltf_pbr",
+      "value=\"0\"", "value=\"1\"", "alpha_mode", 2);
+  VerifyPbrSurface(argv[8], argv[9], argv[2], "open_pbr_surface",
+      "value=\"0.0\"", "value=\"0.5\"", "coat_weight", 1);
   const auto document = ReadFile(argv[1]);
   merlin::materialx::CompileOptions options;
   options.renderable_path = "NG_prototype/out";
@@ -295,6 +350,11 @@ int main(int argc, char** argv) {
     return 1;
   }
   assert(standard_surface.diagnostics.empty());
+  auto output_options = options;
+  output_options.renderable_path = "NG_standard_surface/out";
+  const auto from_output = merlin::materialx::CompileMaterialFunction(
+      standard_surface_document, output_options);
+  assert(from_output && from_output.module->module_key == standard_surface.module->module_key);
   assert(standard_surface.module->output_type == "material_result");
   assert(standard_surface.module->source.find(
              "MaterialResult evaluateMaterial(MaterialInputs inputs)") !=

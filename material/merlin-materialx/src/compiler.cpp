@@ -17,6 +17,7 @@
 #include <MaterialXGenSlang/SlangShaderGenerator.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -47,24 +48,40 @@ constexpr std::string_view kStandardLibraryFingerprintSchema =
 constexpr std::string_view kSourceDependencyFingerprintSchema =
     "animu-sphere.hdmerlin.materialx-source-dependencies.v1";
 
+struct SurfaceInputs {
+  std::string_view category;
+  std::string_view node_definition;
+  std::string_view base_weight;
+  std::string_view metalness;
+  std::string_view roughness;
+  std::string_view normal;
+
+  auto names() const {
+    return std::array{base_weight, std::string_view{"base_color"}, metalness,
+        roughness, normal};
+  }
+};
+
+constexpr SurfaceInputs kSurfaceInputs[] = {
+    {"standard_surface", {}, "base", "metalness", "specular_roughness", "normal"},
+    {"gltf_pbr", "ND_gltf_pbr_surfaceshader", {}, "metallic", "roughness", "normal"},
+    {"open_pbr_surface", "ND_open_pbr_surface_surfaceshader", "base_weight",
+        "base_metalness", "specular_roughness", "geometry_normal"},
+};
+
 class MaterialFunctionGenerator final : public mx::SlangShaderGenerator {
 public:
-  explicit MaterialFunctionGenerator(bool standard_surface)
+  explicit MaterialFunctionGenerator(const SurfaceInputs* surface)
       : mx::SlangShaderGenerator(mx::TypeSystem::create()),
-        standard_surface_(standard_surface) {
+        surface_(surface) {
   }
 
-  static std::shared_ptr<MaterialFunctionGenerator> Create(
-      bool standard_surface) {
-    return std::make_shared<MaterialFunctionGenerator>(standard_surface);
-  }
-
-  [[nodiscard]] bool standard_surface() const noexcept {
-    return standard_surface_;
+  [[nodiscard]] bool emitsMaterialResult() const noexcept {
+    return surface_ != nullptr;
   }
 
   [[nodiscard]] bool emittedUniform(std::string_view variable) const {
-    return !standard_surface_ ||
+    return !surface_ ||
            emitted_uniforms_.contains(std::string(variable));
   }
 
@@ -112,8 +129,8 @@ protected:
     _tokenSubstitutions[mx::HW::T_TEX_SAMPLER_SIGNATURE] =
         "SamplerTexture2D tex_sampler";
 
-    if (standard_surface_) {
-      emitStandardSurfaceFunction(graph, context, stage);
+    if (surface_) {
+      emitSurfaceFunction(graph, context, stage);
       return;
     }
 
@@ -150,27 +167,19 @@ protected:
   }
 
 private:
-  static const mx::ShaderNode& StandardSurfaceRoot(
-      const mx::ShaderGraph& graph) {
+  static const mx::ShaderNode& SurfaceRoot(const mx::ShaderGraph& graph) {
     const auto* output = graph.getOutputSocket();
     const auto* connection = output ? output->getConnection() : nullptr;
     const auto* root = connection ? connection->getNode() : nullptr;
     if (root == nullptr || root == &graph) {
-      throw std::runtime_error(
-          "Standard Surface graph has no root shader node");
+      throw std::runtime_error("MaterialX graph has no root surface node");
     }
     return *root;
   }
 
-  static const std::set<std::string_view>& StandardSurfaceInputs() {
-    static const std::set<std::string_view> inputs = {
-        "base", "base_color", "metalness", "specular_roughness", "normal"};
-    return inputs;
-  }
-
-  static std::set<const mx::ShaderNode*> SelectedNodes(
-      const mx::ShaderGraph& graph) {
-    const auto& root = StandardSurfaceRoot(graph);
+  std::set<const mx::ShaderNode*> SelectedNodes(
+      const mx::ShaderGraph& graph) const {
+    const auto& root = SurfaceRoot(graph);
     std::set<const mx::ShaderNode*> selected;
     std::function<void(const mx::ShaderInput*)> visit =
         [&](const mx::ShaderInput* input) {
@@ -184,24 +193,33 @@ private:
             visit(upstream_input);
           }
         };
-    for (const auto name : StandardSurfaceInputs()) {
-      visit(root.getInput(std::string(name)));
+    for (const auto name : surface_->names()) {
+      if (!name.empty()) {
+        visit(root.getInput(std::string(name)));
+      }
     }
     return selected;
   }
 
+  std::string SurfaceExpression(const mx::ShaderNode& root,
+      std::string_view name, mx::GenContext& context) const {
+    const auto* input = root.getInput(std::string(name));
+    if (input == nullptr) {
+      throw std::runtime_error("MaterialX surface input is missing: " +
+                               std::string(name));
+    }
+    return getUpstreamResult(input, context);
+  }
+
   std::set<std::string> SelectedExpressions(
       const mx::ShaderGraph& graph, mx::GenContext& context) const {
-    const auto& root = StandardSurfaceRoot(graph);
+    const auto& root = SurfaceRoot(graph);
     const auto selected = SelectedNodes(graph);
     std::set<std::string> expressions;
-    for (const auto name : StandardSurfaceInputs()) {
-      const auto* input = root.getInput(std::string(name));
-      if (input == nullptr) {
-        throw std::runtime_error("Standard Surface input is missing: " +
-                                 std::string(name));
+    for (const auto name : surface_->names()) {
+      if (!name.empty()) {
+        expressions.insert(SurfaceExpression(root, name, context));
       }
-      expressions.insert(getUpstreamResult(input, context));
     }
     for (const auto* node : selected) {
       for (const auto* input : node->getInputs()) {
@@ -214,11 +232,11 @@ private:
   void emitMaterialUniforms(const mx::ShaderGraph& graph,
       mx::GenContext& context,
       mx::ShaderStage& stage) const {
-    const auto expressions = standard_surface_
+    const auto expressions = surface_
                                  ? SelectedExpressions(graph, context)
                                  : std::set<std::string>{};
     const auto selected = [&](const mx::ShaderPort& uniform) {
-      return !standard_surface_ ||
+      return !surface_ ||
              expressions.contains(uniform.getVariable());
     };
     emitLine("cbuffer " + stage.getName() + "CB", stage, false);
@@ -277,10 +295,10 @@ private:
     }
   }
 
-  void emitStandardSurfaceFunction(const mx::ShaderGraph& graph,
+  void emitSurfaceFunction(const mx::ShaderGraph& graph,
       mx::GenContext& context,
       mx::ShaderStage& stage) const {
-    const auto& root = StandardSurfaceRoot(graph);
+    const auto& root = SurfaceRoot(graph);
     const auto selected = SelectedNodes(graph);
     for (const auto* node : graph.getNodes()) {
       if (selected.contains(node)) {
@@ -298,12 +316,7 @@ private:
     emitLineBreak(stage);
 
     const auto expression = [&](std::string_view name) {
-      const auto* input = root.getInput(std::string(name));
-      if (input == nullptr) {
-        throw std::runtime_error("Standard Surface input is missing: " +
-                                 std::string(name));
-      }
-      return getUpstreamResult(input, context);
+      return SurfaceExpression(root, name, context);
     };
 
     setFunctionName(std::string(kEntryPoint), stage);
@@ -318,21 +331,23 @@ private:
       }
     }
     emitLine("MaterialResult result", stage);
-    emitLine("result.base_color = " + expression("base") + " * " +
-                 expression("base_color"),
+    const auto base_color = expression("base_color");
+    emitLine("result.base_color = " + (surface_->base_weight.empty()
+                 ? base_color
+                 : expression(surface_->base_weight) + " * " + base_color),
         stage);
-    emitLine("result.metalness = " + expression("metalness"), stage);
+    emitLine("result.metalness = " + expression(surface_->metalness), stage);
     emitLine("result.specular_roughness = " +
-                 expression("specular_roughness"),
+                 expression(surface_->roughness),
         stage);
-    emitLine("result.shading_normal = normalize(" + expression("normal") +
+    emitLine("result.shading_normal = normalize(" + expression(surface_->normal) +
                  ")",
         stage);
     emitLine("return result", stage);
     emitFunctionBodyEnd(graph, context, stage);
   }
 
-  bool standard_surface_{};
+  const SurfaceInputs* surface_{};
   mutable std::set<std::string> emitted_uniforms_;
 };
 
@@ -677,17 +692,14 @@ std::string MakeStateIdentity(std::string_view schema,
 }
 
 std::map<std::string, std::string> FindUnsupportedNodes(
-    const mx::ElementPtr& renderable, bool standard_surface) {
+    const mx::ElementPtr& renderable, const mx::NodePtr& surface) {
   static const std::set<std::string_view> supported = {
-      "add", "constant", "convert", "image", "mix", "multiply", "normal",
-      "place2d", "texcoord"};
+      "add", "constant", "convert", "extract", "image", "mix", "multiply",
+      "normal", "place2d", "texcoord"};
   std::map<std::string, std::string> unsupported;
-  const auto inspect = [&unsupported,
-                           standard_surface](const mx::ElementPtr& element) {
+  const auto inspect = [&](const mx::ElementPtr& element) {
     const auto node = element ? element->asA<mx::Node>() : nullptr;
-    if (node != nullptr && !supported.contains(node->getCategory()) &&
-        !(standard_surface &&
-            node->getCategory() == "standard_surface")) {
+    if (node && node != surface && !supported.contains(node->getCategory())) {
       unsupported.emplace(node->getNamePath(), node->getCategory());
     }
   };
@@ -711,7 +723,7 @@ void CollectReflection(const mx::ShaderStage& stage,
     MaterialFunctionModule& module) {
   const auto& inputs = stage.getInputBlock(mx::HW::VERTEX_DATA);
   for (const auto* input : inputs.getVariableOrder()) {
-    if (generator.standard_surface() &&
+    if (generator.emitsMaterialResult() &&
         module.source.find("vd." + input->getVariable()) ==
             std::string::npos) {
       continue;
@@ -734,7 +746,7 @@ void CollectReflection(const mx::ShaderStage& stage,
   }
 }
 
-std::string PruneUnusedStandardSurfaceInputs(
+std::string PruneUnusedSurfaceInputs(
     std::string source, const mx::ShaderStage& stage) {
   const auto struct_begin = source.find("struct MaterialInputs");
   if (struct_begin == std::string::npos) {
@@ -770,17 +782,37 @@ std::string PruneUnusedStandardSurfaceInputs(
   return source;
 }
 
-std::optional<LogicalModuleError> ValidateStandardSurfaceInputs(
-    const mx::NodePtr& node) {
-  static const std::set<std::string_view> supported = {
-      "base", "base_color", "metalness", "specular_roughness", "normal"};
+bool IsDeclaredDefault(const mx::Input& input, const mx::InputPtr& declaration) {
+  if (!declaration || input.hasNodeName() || input.hasNodeGraphString() ||
+      input.hasOutputString() || input.hasInterfaceName() || input.hasColorSpace()) {
+    return false;
+  }
+  const auto value = input.getValue();
+  return value && value->isEqual(declaration->getValue());
+}
+
+std::optional<LogicalModuleError> ValidateSurfaceInputs(
+    const mx::NodePtr& node, const SurfaceInputs& surface,
+    const mx::DocumentPtr& library) {
+  const auto supported = surface.names();
+  // glTF exporters and OpenPBR editors can author values that merely restate
+  // the stock node defaults. Leave inactive lobes outside the generated slice.
+  const auto definition = surface.node_definition.empty() ? nullptr : node->getNodeDef();
+  if (!surface.node_definition.empty() &&
+      (!definition || definition->getDocument() != library ||
+          definition->getName() != surface.node_definition)) {
+    return LogicalModuleError{DiagnosticCode::UnsupportedRenderable, {},
+        "Generated " + node->getCategory() + " requires the MaterialX library nodedef '" +
+            std::string(surface.node_definition) + "'"};
+  }
   for (const auto& input : node->getInputs()) {
-    if (!supported.contains(input->getName())) {
+    if (std::ranges::find(supported, input->getName()) == supported.end() &&
+        (!definition || !IsDeclaredDefault(*input,
+                            definition->getActiveInput(input->getName())))) {
       return LogicalModuleError{
           DiagnosticCode::UnsupportedInput, input->getName(),
-          "Unsupported Standard Surface input '" + input->getName() +
-              "'; v0.10.0 supports base, base_color, metalness, "
-              "specular_roughness, and normal"};
+          "Unsupported " + node->getCategory() + " input '" +
+              input->getName() + "' in the generated material subset"};
     }
   }
   return std::nullopt;
@@ -892,30 +924,51 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
       renderable = renderables.front();
     }
 
+    if (const auto material = renderable->asA<mx::Node>();
+        material && material->getType() == "material" &&
+        material->getCategory() == "surfacematerial") {
+      for (const auto& input : material->getInputs()) {
+        if (input->getName() != "surfaceshader") {
+          AddError(result, DiagnosticCode::UnsupportedInput, material->getNamePath(),
+              "Generated surfacematerial accepts only a surface connection",
+              material->getCategory(), input->getName());
+          return result;
+        }
+      }
+      if (const auto surface = material->getConnectedNode("surfaceshader")) {
+        renderable = surface;
+      }
+    }
+    if (const auto output = renderable->asA<mx::Output>();
+        output && output->getType() == "surfaceshader") {
+      if (const auto surface = output->getConnectedNode()) {
+        renderable = surface;
+      }
+    }
+
     const auto typed = renderable->asA<mx::TypedElement>();
     if (typed == nullptr || !IsSupportedOutput(typed->getType())) {
       AddError(result, DiagnosticCode::UnsupportedRenderable,
           renderable->getNamePath(),
-          "The prototype accepts float, color, vector, and direct "
-          "Standard Surface outputs; this renderable type is not "
-          "supported");
+          "Generated materials require a float, color, vector, or supported surface output");
       return result;
     }
 
     const auto renderable_node = renderable->asA<mx::Node>();
-    const bool standard_surface =
-        typed->getType() == "surfaceshader" && renderable_node != nullptr &&
-        renderable_node->getCategory() == "standard_surface";
-    if (typed->getType() == "surfaceshader" && !standard_surface) {
-      AddError(result, DiagnosticCode::UnsupportedRenderable,
-          renderable->getNamePath(),
-          "Only a direct standard_surface node may cross the v0.10.0 "
-          "material-result boundary");
-      return result;
-    }
-    if (standard_surface) {
-      if (const auto error =
-              ValidateStandardSurfaceInputs(renderable_node)) {
+    const SurfaceInputs* surface = nullptr;
+    if (typed->getType() == "surfaceshader") {
+      const auto profile = renderable_node
+          ? std::ranges::find(kSurfaceInputs, renderable_node->getCategory(),
+                &SurfaceInputs::category)
+          : std::end(kSurfaceInputs);
+      if (profile == std::end(kSurfaceInputs)) {
+        AddError(result, DiagnosticCode::UnsupportedRenderable,
+            renderable->getNamePath(),
+            "Generated surfaces require standard_surface, gltf_pbr, or open_pbr_surface");
+        return result;
+      }
+      surface = profile;
+      if (const auto error = ValidateSurfaceInputs(renderable_node, *surface, library)) {
         AddError(result, error->code, renderable->getNamePath(),
             error->message, renderable_node->getCategory(),
             error->input_name);
@@ -923,8 +976,8 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
       }
     }
 
-    const auto unsupported =
-        FindUnsupportedNodes(renderable, standard_surface);
+    const auto unsupported = FindUnsupportedNodes(
+        renderable, surface ? renderable_node : nullptr);
     for (const auto& [path, category] : unsupported) {
       AddError(result, DiagnosticCode::UnsupportedNode, path,
           "Unsupported MaterialX node category: " + category, category);
@@ -933,7 +986,7 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
       return result;
     }
 
-    auto generator = MaterialFunctionGenerator::Create(standard_surface);
+    auto generator = std::make_shared<MaterialFunctionGenerator>(surface);
     result.generator_version = generator->getVersion();
     mx::GenContext context(generator);
     context.registerSourceCodeSearchPath(search_path);
@@ -953,9 +1006,8 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
     const auto& stage = shader->getStage(mx::Stage::PIXEL);
     MaterialFunctionModule module;
     module.source = NormalizeNewlines(stage.getSourceCode());
-    if (standard_surface) {
-      module.source =
-          PruneUnusedStandardSurfaceInputs(std::move(module.source), stage);
+    if (surface) {
+      module.source = PruneUnusedSurfaceInputs(std::move(module.source), stage);
     }
     // The generator is trusted to evaluate a graph, not to decide what a render
     // pass looks like. Checking its own output against the Core rule means a
@@ -973,8 +1025,7 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
       return result;
     }
 
-    module.output_type =
-        standard_surface ? "material_result" : typed->getType();
+    module.output_type = surface ? "material_result" : typed->getType();
     module.materialx_version = mx::getVersionString();
     module.generator_version = generator->getVersion();
     module.generator_revision = MERLIN_MATERIALX_GENSLANG_REVISION;
