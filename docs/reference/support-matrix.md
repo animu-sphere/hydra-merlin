@@ -176,8 +176,10 @@ they are not implied to work by the availability of the surrounding adapter.
   show sampling error. Both shapes pass native image checks on all four
   Windows Vulkan Forward paths. OpenUSD 26.08 usdview Tier 0 and HgiVulkan
   matched the area and dome captures on RTX A5000, including live radius edits
-  and OpenEXR/Radiance image equivalence. The Metal shader generation and ABI
-  checks passed, with native execution pending for these additions.
+  and OpenEXR/Radiance image equivalence. On Apple M3, native Metal passes the
+  rectangle and disk image checks. OpenUSD 26.08 usdview Tier 0 and HgiMetal
+  match all 111 lighting captures, including area and dome light edits,
+  OpenEXR/Radiance equivalence, and color temperature.
   Textured area emitters, sphere and cylinder area lights,
   area shadows, focus and IES shaping, other dome projections, and multiple-dome
   lighting remain unsupported. Spot lighting passes image checks on all four Windows
