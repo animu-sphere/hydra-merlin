@@ -11,6 +11,29 @@ Legend: ✅ done
 
 ---
 
+## Generated Standard Surface in Metal Hydra — 2026-12-06
+
+The local changes on `3234bd4` ran in Release on Apple M3, macOS 15.7.9,
+Xcode 16.4, Slang 2026.8, and OpenUSD 26.08. The installed usdview plugin
+loaded generated libraries built with the pinned MaterialX 1.39.6 compiler.
+Open Chess Set renders at 801 × 601 used generated Forward for 25 of 49
+draws, including the authored board. All 92 image pairs matched exactly
+between Tier 0 and HgiMetal GPU copy. The board also matched its
+handwritten reference exactly. A base-weight edit kept the generated
+pipeline. An unsupported coat input and a missing base color image both
+selected handwritten Forward with a diagnostic. Restoring the inputs
+restored the generated draw and image.
+
+| Presentation | First generated frame backend / GPU | Warm median backend / GPU |
+| --- | --- | --- |
+| Tier 0 | 158.3 ms / 13.0 ms | 21.2 ms / 18.5 ms |
+| HgiMetal GPU copy | 216.2 ms / 17.9 ms | 20.0 ms / 17.8 ms |
+
+Each warm median covers 18 frames. The first frame in each run recorded two
+pipeline creations and two library cache misses. Warm frames and recovery
+reused both pipelines. The backend totals include scene work and frame
+completion. See the [validation procedure](../guides/forward-validation.md#open-chess-set).
+
 ## Forward transparency and Metal scene switching — 2026-11-30
 
 On Windows with an RTX A5000, Vulkan SDK 1.4.350, and OpenUSD 26.08,

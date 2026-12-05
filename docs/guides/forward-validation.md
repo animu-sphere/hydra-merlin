@@ -283,6 +283,15 @@ images without a GPU. The native `merlin-vulkan-output-*` and
 `merlin-metal-forward-lighting` tests check opacity against the color, depth,
 primId and instanceId outputs.
 
+With the [Metal Hydra generated libraries](build-and-install.md#generated-materialx-for-metal-hydra)
+packaged, the `merlin-hydra2-forward-chess-generated-*` cases use the installed
+plugin and opt in to generated Forward. They check that the authored board
+uses the generated pipeline, that a base-weight edit reuses it, and that an
+unsupported coat input or missing board image selects handwritten Forward.
+Restoring the authored input must restore the generated draw and its original
+image. The JSON evidence includes the channel error against the handwritten
+board, the first generated frame, and median warm backend and GPU times.
+
 ## Metal host gates
 
 Metal/Hydra builds register the lighting, first-frame motion, Qt navigation and

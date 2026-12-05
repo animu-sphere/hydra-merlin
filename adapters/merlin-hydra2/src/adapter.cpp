@@ -71,6 +71,11 @@
 #elif defined(MERLIN_HYDRA2_ENABLE_METAL)
 #include <merlin/metal/backend.hpp>
 #endif
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+#include "layout.hpp"
+#include "logical.hpp"
+#include <merlin/core/identity.hpp>
+#endif
 
 #ifdef _WIN32
 #include <Windows.h>
@@ -1283,6 +1288,81 @@ bool MaterialFeaturesEqual(const merlin::MaterialDescriptor& lhs,
          lhs.double_sided == rhs.double_sided && lhs.features == rhs.features;
 }
 
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+bool GeneratedMaterialRequested() {
+  const char* value = std::getenv("MERLIN_HYDRA2_GENERATED_MATERIALX");
+  return value != nullptr && std::string_view(value) == "1";
+}
+
+std::string GeneratedMaterialRejection(const ParsedMaterial& parsed) {
+  if (!parsed.diagnostic.empty()) {
+    return parsed.diagnostic;
+  }
+  if (!parsed.normal_diagnostic.empty()) {
+    return parsed.normal_diagnostic;
+  }
+  if (!parsed.materialx_unsupported_inputs.empty()) {
+    return "unsupported Standard Surface input " + parsed.materialx_unsupported_inputs.front();
+  }
+  if (parsed.material.alpha_mode != merlin::AlphaMode::Opaque ||
+      parsed.material.parameters.transmission_weight > 0.0F || parsed.emissive.texture) {
+    return "the generated profile requires opaque, non-transmissive materials with constant emission";
+  }
+  if (!parsed.texture || !parsed.metallic.texture ||
+      !parsed.roughness.texture || !parsed.normal_texture) {
+    return "the generated profile requires base color, metalness, roughness and normal maps";
+  }
+  // MaterialX evaluates color3, while handwritten Forward also consumes the
+  // decoded texture's alpha in the color output.
+  const auto& pixels = parsed.texture->pixels;
+  for (std::size_t alpha = 3; alpha < pixels.size(); alpha += 4) {
+    if (pixels[alpha] != 255U) {
+      return "the generated profile requires an opaque base color image";
+    }
+  }
+  return {};
+}
+
+void BindGeneratedMaterial(merlin::MaterialDescriptor& descriptor) {
+  namespace packaged = merlin::materialx::packaged;
+  static const auto module = packaged::Module();
+  static const auto defaults = packaged::ParameterDefaults();
+  const auto& parameters = descriptor.parameters;
+  descriptor.module = module;
+  descriptor.generated_parameters = defaults;
+  auto& entries = descriptor.generated_parameters.entries;
+  const merlin::Vec2 scale{parameters.normal_scale,
+      parameters.normal_flip_green ? -parameters.normal_scale : parameters.normal_scale};
+  for (auto& entry : entries) {
+    if (entry.name == "base") {
+      entry.values.front() = parameters.base_color.x;
+    } else if (entry.name == "mapped_normal_scale") {
+      entry.values.front() = scale;
+    }
+  }
+  std::string parameter_record = defaults.key;
+  for (float value : {parameters.base_color.x, scale.x, scale.y}) {
+    merlin::AppendIdentityField(parameter_record, "value",
+        std::to_string(std::bit_cast<std::uint32_t>(value)));
+  }
+  descriptor.generated_parameters.key = merlin::MakeIdentity(parameter_record);
+
+  auto& resources = descriptor.generated_resources;
+  std::string resource_record = module.key;
+  const auto bind = [&](const char* name, const merlin::TextureBinding& binding) {
+    resources.entries.push_back({name, merlin::MaterialValueType::CombinedTextureSampler,
+        {{binding.texture, binding.sampler}}});
+    merlin::AppendIdentityField(resource_record, name, std::to_string(binding.texture.value()));
+    merlin::AppendIdentityField(resource_record, "sampler", std::to_string(binding.sampler.value()));
+  };
+  bind("albedo_file", *descriptor.base_color_texture);
+  bind("metallic_file", *descriptor.metallic_texture);
+  bind("roughness_file", *descriptor.roughness_texture);
+  bind("normal_texture_file", *descriptor.normal_texture);
+  resources.key = merlin::MakeIdentity(resource_record);
+}
+#endif
+
 bool TextureDescriptorsEqual(const merlin::TextureDescriptor& lhs,
     const merlin::TextureDescriptor& rhs) {
   return lhs.label == rhs.label && lhs.width == rhs.width &&
@@ -2122,7 +2202,11 @@ public:
       std::shared_ptr<merlin::render::Backend> backend = {},
       std::shared_ptr<HdMerlinHgiVulkanBridge> hgi_vulkan_bridge = {},
       std::shared_ptr<HdMerlinHgiMetalBridge> hgi_metal_bridge = {})
-      : renderer_(std::move(backend)),
+      :
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+        generated_material_requested_(!backend && GeneratedMaterialRequested()),
+#endif
+        renderer_(std::move(backend)),
         hgi_vulkan_bridge_(std::move(hgi_vulkan_bridge)),
         hgi_metal_bridge_(std::move(hgi_metal_bridge)) {
     merlin::MaterialDescriptor material;
@@ -2458,6 +2542,10 @@ public:
 
   void SyncMaterial(const SdfPath& path, ParsedMaterial parsed) {
     ScopedAtomicTimer update_timer(g_hydra_telemetry.render_world_update_ns);
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+    const bool try_generated = generated_material_requested_ && parsed.flip_texture_rows;
+    auto rejection = try_generated ? GeneratedMaterialRejection(parsed) : std::string{};
+#endif
     std::scoped_lock lock(mutex_);
     const auto key = path.GetString();
     auto found = materials_.find(key);
@@ -2498,6 +2586,17 @@ public:
         std::move(parsed.opacity.texture), std::move(parsed.opacity.sampler),
         parsed.flip_texture_rows, entry.descriptor.opacity_texture,
         entry.opacity_image, opacity_image);
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+    if (try_generated) {
+      if (rejection.empty()) {
+        BindGeneratedMaterial(descriptor);
+      } else {
+        ReportHydraDiagnostic("hydra.material.generated-fallback", path,
+            std::move(rejection), merlin::DiagnosticDisposition::Fallback,
+            "handwritten-forward");
+      }
+    }
+#endif
     if (created) {
       entry.handle = world_.CreateMaterial(descriptor);
       entry.base_color_image = std::move(base_color_image);
@@ -2511,11 +2610,21 @@ public:
     }
     merlin::ChangeAspect aspects = merlin::ChangeAspect::None;
     if (!MaterialParametersEqual(entry.descriptor.parameters,
-            descriptor.parameters)) {
+            descriptor.parameters) ||
+        entry.descriptor.generated_parameters.key != descriptor.generated_parameters.key) {
       aspects |= merlin::ChangeAspect::MaterialParameters;
     }
     if (!MaterialFeaturesEqual(entry.descriptor, descriptor)) {
       aspects |= merlin::ChangeAspect::MaterialFeatures;
+    }
+    const auto module_key = [](const merlin::MaterialDescriptor& material) -> std::string_view {
+      return material.module ? std::string_view(material.module->key) : std::string_view{};
+    };
+    if (module_key(entry.descriptor) != module_key(descriptor)) {
+      aspects |= merlin::ChangeAspect::MaterialModule;
+    }
+    if (entry.descriptor.generated_resources.key != descriptor.generated_resources.key) {
+      aspects |= merlin::ChangeAspect::MaterialResources;
     }
     if (aspects != merlin::ChangeAspect::None) {
       world_.UpdateMaterial(entry.handle, descriptor, aspects);
@@ -2838,6 +2947,17 @@ public:
           merlin::render::CreateBackend(create_info, factories));
 #elif defined(MERLIN_HYDRA2_ENABLE_METAL)
       merlin::metal::BackendOptions backend_options;
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+      if (generated_material_requested_) {
+        const auto directory = PluginDirectory() / "materialx";
+        merlin::metal::GeneratedMaterialArtifact artifact;
+        artifact.module_key = merlin::materialx::packaged::kModuleKey;
+        artifact.forward_library = directory / "forward.metallib";
+        artifact.opaque_capture_library = directory / "opaque.metallib";
+        merlin::materialx::packaged::SetMetalLayout(artifact);
+        backend_options.generated_material_artifacts.push_back(std::move(artifact));
+      }
+#endif
       if (const auto capacity =
               MetalCapacityBytesFromEnvironment("MERLIN_METAL_HEAP_MIB")) {
         backend_options.heap_capacity_bytes = *capacity;
@@ -3793,6 +3913,9 @@ private:
   merlin::render::GpuDrivenGaussianSettings gpu_driven_gaussian_;
   std::optional<PendingGaussianSettings> pending_gpu_driven_gaussian_;
   merlin::extraction::SceneExtractor extractor_;
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+  const bool generated_material_requested_;
+#endif
   std::shared_ptr<merlin::render::Backend> renderer_;
   std::shared_ptr<HdMerlinHgiVulkanBridge> hgi_vulkan_bridge_;
   std::shared_ptr<HdMerlinHgiMetalBridge> hgi_metal_bridge_;

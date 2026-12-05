@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import runpy
+from statistics import median
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 from pxr.Usdviewq.common import ColorCorrectionModes, RenderModes
@@ -41,7 +42,8 @@ def testUsdviewInputFunction(appController):
     view.switchToFreeCamera(False)
 
     helper_path = Path(os.environ["MERLIN_USDVIEW_SMOKE_HELPERS"])
-    render_phase = runpy.run_path(str(helper_path))["_render_phase"]
+    helpers = runpy.run_path(str(helper_path))
+    render_phase = helpers["_render_phase"]
     scene_camera = runpy.run_path(
         str(helper_path.with_name("forward_scene_usdview_test.py")))["_scene_camera"]
     camera = {"name": "board", "eye": [0.51, 0.63, 0.88],
@@ -99,6 +101,10 @@ def testUsdviewInputFunction(appController):
     assert restored["pipeline_creation_count"] == 0, restored
 
     with Usd.EditContext(stage, stage.GetSessionLayer()):
+        generated = None
+        if os.environ.get("MERLIN_HYDRA2_GENERATED_MATERIALX") == "1":
+            generated = _check_generated_board(
+                stage, baseline, pixels(material_pixels), capture, pixels, helpers["_read_events"])
         material_differences = _check_chess_inputs(
             stage, pixels(material_pixels), capture, pixels)
         settings.domeLightEnabled = True
@@ -131,8 +137,74 @@ def testUsdviewInputFunction(appController):
         "emission_probe": emission,
         "opacity_probe": opacity,
     }
+    if generated is not None:
+        evidence["generated_board"] = generated
     Path(f"{root}-forward-chess.json").write_text(
         json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+
+
+def _check_generated_board(stage, baseline, baseline_pixels, capture, pixels, read_events):
+    draw_count = baseline["generated_material_draw_count"]
+    assert draw_count > 0 and baseline["generated_material_fallback_count"] == 0, baseline
+    board, = (UsdShade.Shader(prim)
+              for prim in Usd.PrimRange(stage.GetPrimAtPath("/ChessSet/Chessboard"))
+              if prim.IsA(UsdShade.Shader) and UsdShade.Shader(prim).GetIdAttr().Get()
+              == "ND_standard_surface_surfaceshader")
+    for _ in range(9):
+        _, image = capture("chess-generated-warm")
+        assert pixels(image) == baseline_pixels
+
+    base = board.CreateInput("base", Sdf.ValueTypeNames.Float)
+    base.Set(0.35)
+    weighted, image = capture("chess-generated-weight")
+    assert weighted["generated_material_draw_count"] == draw_count, weighted
+    assert _changed_pixels(baseline_pixels, pixels(image)) > 8
+    base.GetAttr().Clear()
+
+    coat = board.CreateInput("coat", Sdf.ValueTypeNames.Float)
+    coat.Set(0.5)
+    unsupported, image = capture("chess-generated-unsupported")
+    assert unsupported["generated_material_draw_count"] == draw_count - 1, unsupported
+    max_reference_delta = max(abs(a - b) for a, b in zip(baseline_pixels, pixels(image)))
+    assert max_reference_delta <= 2, max_reference_delta
+    coat.GetAttr().Clear()
+
+    missing_image = UsdShade.Shader.Define(
+        stage, board.GetPrim().GetParent().GetPath().AppendChild("MerlinMissingBoardImage"))
+    missing_image.CreateIdAttr("ND_image_color3")
+    missing_image.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(
+        Sdf.AssetPath("merlin-missing-board.jpg"))
+    missing_output = missing_image.CreateOutput("out", Sdf.ValueTypeNames.Color3f)
+    base_color = board.GetInput("base_color")
+    assert base_color.ConnectToSource(missing_output)
+    missing, image = capture("chess-generated-missing")
+    assert missing["generated_material_draw_count"] == draw_count - 1, missing
+    assert _changed_pixels(baseline_pixels, pixels(image)) > 8
+    base_color.ClearSources()
+
+    restored, image = capture("chess-generated-restored")
+    assert restored["generated_material_draw_count"] == draw_count, restored
+    assert pixels(image) == baseline_pixels
+
+    events = read_events()
+    warm = [e for e in events if e["phase"] == "chess-generated-warm"]
+    first = next(e for e in events if e["generated_material_draw_count"] > 0)
+    cached_phases = {"chess-generated-warm", "chess-generated-weight", "chess-generated-restored"}
+    for event in events:
+        if event["phase"] in cached_phases:
+            assert event["pipeline_creation_count"] == 0, event
+            assert event["shader_module_cache_misses"] == 0, event
+    return {
+        "generated_draws": draw_count,
+        "handwritten_reference_max_channel_delta": max_reference_delta,
+        "first_generated_frame_backend_ns": first["backend_total_ns"],
+        "first_generated_frame_gpu_ns": first["gpu_execution_ns"],
+        "first_generated_frame_pipeline_creations": first["pipeline_creation_count"],
+        "first_generated_frame_shader_cache_misses": first["shader_module_cache_misses"],
+        "warm_backend_median_ns": int(median(e["backend_total_ns"] for e in warm)),
+        "warm_gpu_median_ns": int(median(e["gpu_execution_ns"] for e in warm)),
+        "warm_frames": len(warm),
+    }
 
 
 def _check_chess_inputs(stage, baseline, capture, pixels):

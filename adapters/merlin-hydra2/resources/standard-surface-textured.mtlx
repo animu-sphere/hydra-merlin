@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <texcoord name="uv" type="vector2" />
+  <image name="albedo" type="color3">
+    <input name="file" type="filename" value="albedo.png" />
+    <input name="texcoord" type="vector2" nodename="uv" />
+  </image>
+  <image name="metallic" type="float">
+    <input name="file" type="filename" value="metallic.png" />
+    <input name="texcoord" type="vector2" nodename="uv" />
+  </image>
+  <image name="roughness" type="float">
+    <input name="file" type="filename" value="roughness.png" />
+    <input name="texcoord" type="vector2" nodename="uv" />
+  </image>
+  <image name="normal_texture" type="vector3">
+    <input name="file" type="filename" value="normal.png" />
+    <input name="texcoord" type="vector2" nodename="uv" />
+  </image>
+  <normalmap name="mapped_normal" type="vector3">
+    <input name="in" type="vector3" nodename="normal_texture" />
+    <input name="scale" type="vector2" value="1.0, 1.0" />
+  </normalmap>
+  <standard_surface name="surface" type="surfaceshader">
+    <input name="base" type="float" value="1.0" />
+    <input name="base_color" type="color3" nodename="albedo" />
+    <input name="metalness" type="float" nodename="metallic" />
+    <input name="specular_roughness" type="float" nodename="roughness" />
+    <input name="normal" type="vector3" nodename="mapped_normal" />
+  </standard_surface>
+  <surfacematerial name="material" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface" />
+  </surfacematerial>
+</materialx>

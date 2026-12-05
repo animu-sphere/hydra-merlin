@@ -13,10 +13,10 @@ Handwritten Forward is the image reference. The generated path uses the
 material evaluation and the [Forward validation gates](../guides/forward-validation.md)
 for rendering evidence.
 
-- Qualify an opt-in Hydra route for the generated subset with explicit fallback
-  to handwritten Forward. Use the Open Chess Set to exercise material edits
-  and recovery after unsupported inputs or missing resources. Record the
-  selected path and fallback reason.
+- Qualify opt-in generated Forward in Vulkan Hydra with explicit handwritten
+  fallback. Use the Open Chess Set to exercise material edits and recovery
+  after unsupported inputs or missing resources. Record the selected path
+  and fallback reason.
 - Measure first-frame and steady-state cost on representative host scenes.
   Use the measured costs to prioritize asynchronous compilation, artifact and
   pipeline cache work, and material resource residency.

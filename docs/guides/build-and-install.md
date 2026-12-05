@@ -516,6 +516,35 @@ cmake --build build-materialx --config Debug
 ctest --test-dir build-materialx -C Debug -R merlin-materialx --output-on-failure
 ```
 
+### Generated MaterialX for Metal Hydra
+
+A Metal-only Hydra build packages the generated Standard Surface libraries
+when the MaterialX generator is available in the build. If OpenUSD ships an
+older MaterialX SDK, build the generator separately and pass its executable
+and data root to the Hydra build. The data root is the directory containing
+the compatible MaterialX `libraries` directory.
+
+```sh
+cmake -S . -B build/materialx-tools -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DMERLIN_ENABLE_VULKAN=OFF -DMERLIN_ENABLE_METAL=OFF \
+  -DMERLIN_ENABLE_HYDRA2=OFF -DMERLIN_ENABLE_MATERIALX=ON \
+  -DMERLIN_MATERIALX_SOURCE_DIR=/path/to/compatible/MaterialX
+cmake --build build/materialx-tools --target merlin-materialx-artifact-generator
+
+cmake -S . -B build/metal-hydra -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH=/path/to/OpenUSD -DMERLIN_ENABLE_HYDRA2=ON \
+  -DMERLIN_ENABLE_VULKAN=OFF -DMERLIN_ENABLE_METAL=ON \
+  -DMERLIN_ENABLE_MATERIALX=OFF \
+  -DMERLIN_HYDRA2_MATERIALX_GENERATOR="$PWD/build/materialx-tools/material/merlin-materialx/merlin-materialx-artifact-generator" \
+  -DMERLIN_HYDRA2_MATERIALX_DATA_ROOT=/path/to/compatible/MaterialX
+cmake --build build/metal-hydra
+```
+
+Set `MERLIN_HYDRA2_GENERATED_MATERIALX=1` in the usdview environment to select
+the packaged path for eligible draws. See the
+[Open Chess Set gate](forward-validation.md#open-chess-set) for qualification
+and the [support matrix](../reference/support-matrix.md) for coverage.
+
 ## Install
 
 Install a configured build into an isolated prefix:

@@ -122,6 +122,8 @@ CHESS_PHASES = ("chess-dome", "chess-geometry", "chess-normal-base",
 )
 CHESS_REFRACTION_PHASES = ("chess-refraction-opaque", "chess-refraction-opaque-green",
                           "chess-refraction-transmitted-green", "chess-refraction-restored")
+CHESS_GENERATED_PHASES = tuple(f"chess-generated-{phase}" for phase in (
+    "warm", "weight", "unsupported", "missing", "restored"))
 MAX_CHANGED_PIXEL_FRACTION = 0.0025
 MAX_MEAN_CHANNEL_ERROR = 0.25
 
@@ -334,6 +336,12 @@ def main() -> None:
             if refraction[0] != refraction[1]:
                 raise ValueError("pawn refraction coverage differs between presentation paths")
             phases += CHESS_REFRACTION_PHASES
+            if any("generated_board" in report for report in forward_reports):
+                generated = [report.get("generated_board", {}).get("generated_draws", 0)
+                             for report in forward_reports]
+                if generated[0] <= 0 or generated[0] != generated[1]:
+                    raise ValueError("generated material coverage differs between presentation paths")
+                phases += CHESS_GENERATED_PHASES
         if args.forward_lighting_only:
             expected = list(LIGHTING_PHASES)
             for report in forward_reports:
