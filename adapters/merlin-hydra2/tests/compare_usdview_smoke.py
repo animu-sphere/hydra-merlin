@@ -49,7 +49,9 @@ SPOT_LIGHT_PHASES = tuple(f"spot-light-{name}" for name in (
 ENVIRONMENT_AREA_PHASES = tuple(f"environment-area-{name}" for name in (
     "unlit", "rect-small", "rect-large", "rect-invalid-width", "rect-back",
     "rect-restored", "uniform-mixed", "uniform-hidden", "uniform-dimmer",
-    "uniform-restored", "removed"))
+    "uniform-restored", "removed", "disk-small", "disk-large", "disk-invalid-radius",
+    "disk-back", "disk-restored", "exr-hdr-reference", "exr-half", "exr-float",
+    "exr-hidden", "exr-invalid", "exr-removed"))
 MOTION_PHASES = tuple(
     f"motion-{albedo}-{output}-{light}-{leg}-{index:02d}"
     for albedo in ("color", "white")

@@ -105,8 +105,10 @@ ForwardDirectionalLighting PackDirectionalLight(
 ForwardDirectionalLighting PackPositionalLight(const extraction::LightRecord& light) {
   const bool rect = light.type == LightType::Rect;
   const bool spot = light.type == LightType::Spot;
-  const auto* kind = rect ? "Rectangle" : spot ? "Spot" : "Point";
+  const bool disk = light.type == LightType::Disk;
+  const auto* kind = rect ? "Rectangle" : disk ? "Disk" : spot ? "Spot" : "Point";
   const auto* operation = rect ? "extract Forward rectangle lighting" :
+      disk ? "extract Forward disk lighting" :
       spot ? "extract Forward spot lighting" : "extract Forward point lighting";
   ValidateLightEnergy(light, operation, kind);
   const auto& transform = light.transform.values;
@@ -338,20 +340,20 @@ ForwardDirectionalLighting ExtractForwardDirectionalLighting(
   return PackDirectionalLight(selected);
 }
 
-std::optional<ForwardRectLight> PackForwardRectLight(
-    const Mat4& transform, const RectLightShape& shape, float intensity) {
+namespace {
+
+std::optional<ForwardAreaLight> PackForwardAreaLight(const Mat4& transform,
+    double u, double v, bool normalize, float diffuse_weight, float specular_weight,
+    float intensity, LightType type) {
   const auto nonnegative_finite = [](float value) {
     return std::isfinite(value) && value >= 0.0F;
   };
-  if (!std::isfinite(shape.width) || shape.width <= 0.0F ||
-      !std::isfinite(shape.height) || shape.height <= 0.0F ||
-      !nonnegative_finite(intensity) || !nonnegative_finite(shape.diffuse) ||
-      !nonnegative_finite(shape.specular)) {
+  if (!std::isfinite(u) || u <= 0.0 || !std::isfinite(v) || v <= 0.0 ||
+      !nonnegative_finite(intensity) || !nonnegative_finite(diffuse_weight) ||
+      !nonnegative_finite(specular_weight)) {
     return std::nullopt;
   }
   const auto& m = transform.values;
-  const double u = 0.5 * shape.width;
-  const double v = 0.5 * shape.height;
   const std::array x{m[0] * u, m[1] * u, m[2] * u};
   const std::array y{m[4] * v, m[5] * v, m[6] * v};
   const std::array n{x[1] * y[2] - x[2] * y[1],
@@ -362,9 +364,11 @@ std::optional<ForwardRectLight> PackForwardRectLight(
       !std::isfinite(alignment) || alignment == 0.0) {
     return std::nullopt;
   }
-  const auto response = intensity * (shape.normalize ? 1.0 : 4.0 * length);
-  const auto diffuse = response * shape.diffuse;
-  const auto specular = response * shape.specular * std::numbers::pi;
+  const bool disk = type == LightType::Disk;
+  const auto area = (disk ? std::numbers::pi : 4.0) * length;
+  const auto response = intensity * (normalize ? 1.0 : area);
+  const auto diffuse = response * diffuse_weight;
+  const auto specular = response * specular_weight * std::numbers::pi;
   const auto representable = [](double value) {
     return std::abs(value) <= std::numeric_limits<float>::max();
   };
@@ -378,8 +382,23 @@ std::optional<ForwardRectLight> PackForwardRectLight(
     return Vec4{static_cast<float>(xyz[0]), static_cast<float>(xyz[1]),
         static_cast<float>(xyz[2]), static_cast<float>(w)};
   };
-  return ForwardRectLight{pack(x, diffuse), pack(y, specular),
-      pack({n[0] * normal_scale, n[1] * normal_scale, n[2] * normal_scale}, 1.0)};
+  return ForwardAreaLight{pack(x, diffuse), pack(y, specular),
+      pack({n[0] * normal_scale, n[1] * normal_scale, n[2] * normal_scale},
+          disk ? 2.0 : 1.0)};
+}
+
+} // namespace
+
+std::optional<ForwardAreaLight> PackForwardRectLight(
+    const Mat4& transform, const RectLightShape& shape, float intensity) {
+  return PackForwardAreaLight(transform, 0.5 * shape.width, 0.5 * shape.height,
+      shape.normalize, shape.diffuse, shape.specular, intensity, LightType::Rect);
+}
+
+std::optional<ForwardAreaLight> PackForwardDiskLight(
+    const Mat4& transform, const DiskLightShape& shape, float intensity) {
+  return PackForwardAreaLight(transform, shape.radius, shape.radius,
+      shape.normalize, shape.diffuse, shape.specular, intensity, LightType::Disk);
 }
 
 ForwardLighting PrepareForwardLighting(const extraction::FrameSnapshot& snapshot,
@@ -397,7 +416,8 @@ ForwardLighting PrepareForwardLighting(const extraction::FrameSnapshot& snapshot
   std::vector<const extraction::LightRecord*> lights;
   for (const auto& light : snapshot.lights) {
     if (light.type == LightType::Directional || light.type == LightType::Point ||
-        light.type == LightType::Spot || light.type == LightType::Rect) {
+        light.type == LightType::Spot || light.type == LightType::Rect ||
+        light.type == LightType::Disk) {
       lights.push_back(&light);
     }
   }
@@ -417,16 +437,18 @@ ForwardLighting PrepareForwardLighting(const extraction::FrameSnapshot& snapshot
     }
     if (positional) {
       positional_mask |= 1U << i;
-      if (source->type == LightType::Rect) {
-        const auto rect = PackForwardRectLight(source->transform, source->rect_shape,
-            source->intensity);
-        if (!rect) {
+      const bool disk = source->type == LightType::Disk;
+      if (source->type == LightType::Rect || disk) {
+        const auto area = disk
+            ? PackForwardDiskLight(source->transform, source->disk_shape, source->intensity)
+            : PackForwardRectLight(source->transform, source->rect_shape, source->intensity);
+        if (!area) {
           throw RendererError(RendererErrorCode::InvalidRequest,
-              "extract Forward rectangle lighting",
-              "Rectangle light " + std::to_string(source->light) +
+              disk ? "extract Forward disk lighting" : "extract Forward rectangle lighting",
+              std::string(disk ? "Disk" : "Rectangle") + " light " + std::to_string(source->light) +
                   " requires finite nondegenerate extents and representable energy.");
         }
-        result.rect_lights[i] = *rect;
+        result.area_lights[i] = *area;
       } else if (source->type == LightType::Spot) {
         result.spot_light_cones[i] = PackSpotCone(*source, result.spot_light_inner_angles[i]);
       } else {

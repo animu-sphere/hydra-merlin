@@ -1,6 +1,6 @@
 # Forward lighting
 
-**Last reviewed:** 2026-11-30
+**Last reviewed:** 2026-12-05
 
 Forward is the image reference for optional shading paths. This document
 defines the Forward lighting contract: direct-light selection, Hydra light
@@ -36,8 +36,8 @@ variants or GPU resource identity.
 
 ## Explicit direct lights
 
-Explicit Forward lighting adds up to eight directional, point, spot and rectangle lights in
-stable handle order, with a separate slot for the selected HDR dome. Hydra
+Explicit Forward lighting adds up to eight directional, point, spot, rectangle
+and disk lights in stable handle order, with a separate slot for the selected dome. Hydra
 uses explicit lighting, and native requests can set
 `forward_lighting.explicit_lights`. Point and spot positions use their
 world-transform translation. Their intensity is the face-on, unit-albedo
@@ -60,7 +60,7 @@ position using the inverse view-projection prepared once per frame when a
 selected positional light is present. Invalid position, energy or spot cone
 parameters, and a non-invertible view-projection, raise `InvalidRequest`.
 
-### Rectangle lights
+### Rectangle and disk lights
 
 Hydra translates USD `RectLight` into `LightType::Rect`. Width and height are
 local X and Y extents. The world transform places and scales both edges. The
@@ -71,10 +71,18 @@ radiance by that area. Color, intensity and exposure specify the emitted
 radiance. Native callers provide radiance divided by pi in
 `LightDescriptor::intensity` and set the dimensions, normalization, and
 independent Lambert and GGX weights through `LightDescriptor::rect_shape`.
+Hydra translates USD `DiskLight` into `LightType::Disk`, using `inputs:radius`
+and the same lighting controls. With nonuniform scale or shear, the disk
+becomes an ellipse in world space. Its area is pi times the magnitude of the
+cross product of the transformed radius axes. Native callers set
+`LightDescriptor::disk_shape`.
 [OpenUSD LightAPI](https://openusd.org/release/api/class_usd_lux_light_a_p_i.html)
+[OpenUSD DiskLight schema](https://openusd.org/release/api/class_usd_lux_disk_light.html)
 
 The common Forward shader integrates both lobes using 16 fixed quadrature
-samples over the emitter. Each sample accounts for the emitter cosine, inverse
+samples over either emitter. Rectangles use a tensor-product Gauss–Legendre
+rule. Disks use two Gauss–Legendre rings in squared radius with eight azimuths
+per ring. Each sample accounts for the emitter cosine, inverse
 squared distance and the surface response. The shared distance floor is
 `1e-6` scene units squared. Very close receivers and near-mirror highlights
 can show quadrature error. Area shadows and shaping are outside this profile.
@@ -184,9 +192,10 @@ data and reuse the existing shader and pipeline.
 [MaterialX Standard Surface node definition](https://github.com/AcademySoftwareFoundation/MaterialX/blob/main/libraries/bxdf/standard_surface.mtlx)
 
 The selected HDR dome supplies specular image-based lighting. Hydra builds a
-512 × 544 linear RGBA8 atlas once per resolved Radiance image. It stores a
+512 × 544 RGBA8 atlas once per resolved environment image. It stores a
 sharp 512 × 256 lat-long level, progressively filtered GGX roughness levels
-and a 64 × 64 integrated Smith-GGX/Schlick BRDF table. Filtering and
+and a 64 × 64 integrated Smith-GGX/Schlick BRDF table. RGBE preserves HDR
+radiance in the panorama levels. Filtering and
 interpolation operate on decoded linear radiance. The shader samples around
 the shading normal's world-space view reflection, using the same dome
 orientation as the panorama. It applies the dome color and energy before
@@ -200,7 +209,15 @@ Generated shaders that use the diffuse wrapper keep their existing lighting
 contract. The [support matrix](../reference/support-matrix.md#forward-lighting-and-output)
 lists the validated host configurations and remaining limits.
 
-## Textureless dome lights
+## Dome textures
+
+Textured domes accept `automatic` or `latlong` mapping of Radiance HDR or
+OpenEXR images. OpenEXR decoding uses OpenUSD Hio and accepts scene-linear
+Rec. 709 half- or full-float RGB and RGBA. The loader ignores alpha, clamps
+negative RGB to zero and encodes radiance as RGBE for the shared Forward
+paths. Out-of-range radiance or unreadable assets produce a diagnostic and
+retain the previous valid dome if present. Resolved assets share their
+panorama, diffuse coefficients, and specular atlas across domes in the scene.
 
 A USD `DomeLight` with an empty `inputs:texture:file` supplies uniform
 radiance. Hydra shares one white RGBE texel and its specular atlas between
@@ -210,10 +227,8 @@ before applying the light's color, intensity and exposure. Those values also
 scale specular IBL, the off-screen refraction fallback, and the background.
 The background can be hidden without changing the incident light.
 
-HDR and textureless domes use the same selection rule. Hydra selects the
-first valid dome in scene-path order. Textured domes accept `automatic`
-or `latlong` mapping of Radiance HDR images. Invalid textures and unsupported
-mappings produce a diagnostic and keep the previous valid dome if present.
+Hydra selects the first valid dome in scene-path order. Unsupported mappings
+use the same diagnostic and retain the previous valid dome if present.
 
 ## MaterialX image coordinates
 
@@ -474,7 +489,7 @@ surfaces receive zero lighting. Native diagnostic requests retain the fill and
 fallback defined above.
 
 Both backends draw the dome before geometry, using the inverse projection,
-camera rotation and dome orientation to sample the Radiance HDR. Camera
+camera rotation and dome orientation to sample the HDR panorama. Camera
 translation does not move the panorama. The background is opaque, with clear
 depth and background IDs, and receives the host display encoding. The standard
 `domeLightCameraVisibility` setting hides the panorama while retaining diffuse

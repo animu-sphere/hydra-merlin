@@ -40,7 +40,7 @@ material_fields = [("base_color", 0, 16), ("light_direction_intensity", 16, 16),
                    ("specular_factors", 688, 16), ("transmission_factors", 704, 16),
                    ("clip_to_world", 720, 64), ("spot_light_cones", 784, 128),
                    ("spot_light_inner_angles", 912, 32), ("world_to_shadow", 944, 64),
-                   ("shadow_parameters", 1008, 16), ("rect_lights", 1024, 384)]
+                   ("shadow_parameters", 1008, 16), ("area_lights", 1024, 384)]
 draw_fields = [("model_view_projection", 0, 64), ("normal_matrix_column0", 64, 16),
                ("normal_matrix_column1", 80, 16), ("normal_matrix_column2", 96, 16),
                ("feature_mask", 112, 4), ("prim_id", 116, 4), ("instance_id", 120, 4),

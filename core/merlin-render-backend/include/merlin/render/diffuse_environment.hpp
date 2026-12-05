@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <span>
 #include <vector>
 
 #include <merlin/core/types.hpp>
@@ -20,6 +21,9 @@ struct DiffuseEnvironment {
     const std::filesystem::path& path);
 [[nodiscard]] DiffuseEnvironment LoadDiffuseEnvironment(
     const std::filesystem::path& path, std::vector<std::uint8_t>* rgbe_pixels);
+// Project an interleaved, top-row-first lat-long RGBE panorama.
+[[nodiscard]] DiffuseEnvironment ProjectDiffuseEnvironment(std::uint32_t width,
+    std::uint32_t height, std::span<const std::uint8_t> rgbe_pixels);
 [[nodiscard]] Vec3 EvaluateDiffuseEnvironment(
     const DiffuseEnvironment& environment, const Vec3& normal);
 

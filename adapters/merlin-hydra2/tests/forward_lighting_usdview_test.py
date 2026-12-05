@@ -5,6 +5,7 @@ import json
 import math
 import os
 import runpy
+from pathlib import Path
 
 from pxr import Gf, Sdf, UsdGeom, UsdLux, UsdShade, Vt
 from pxr.Usdviewq.common import ColorCorrectionModes, RenderModes
@@ -343,6 +344,49 @@ def _check_rect_and_uniform_dome(app_controller, stage, root, ext, pixels):
     dome.GetPrim().SetActive(False)
     rect.GetPrim().SetActive(False)
     assert capture("removed") == dark
+
+    disk = UsdLux.DiskLight.Define(stage, "/ForwardDisk")
+    disk.CreateColorAttr(Gf.Vec3f(0, 0, 1))
+    disk.CreateIntensityAttr(math.pi)
+    radius = disk.CreateRadiusAttr(0.25)
+    transform = UsdGeom.Xformable(disk.GetPrim())
+    transform.AddTranslateOp().Set(Gf.Vec3d(0, 0, 1))
+    rotation = transform.AddRotateYOp()
+    rotation.Set(0)
+    small, _ = capture("disk-small")
+    radius.Set(0.5)
+    large, background = capture("disk-large")
+    assert small[:2] == large[:2] == [0, 0] and large[2] > small[2] > 10
+    radius.Set(-1)
+    assert capture("disk-invalid-radius") == (large, background)
+    radius.Set(0.5)
+    rotation.Set(180)
+    assert capture("disk-back") == dark
+    rotation.Set(0)
+    assert capture("disk-restored") == (large, background)
+    disk.GetPrim().SetActive(False)
+
+    fixtures = Path(os.environ["MERLIN_USDVIEW_SMOKE_HELPERS"]).parent / "fixtures"
+    dome = UsdLux.DomeLight.Define(stage, "/ForwardTexturedDome")
+    dome.CreateTextureFormatAttr(UsdLux.Tokens.latlong)
+    dome.CreateExposureAttr(-1)
+    texture = dome.CreateTextureFileAttr()
+
+    def use(file, phase):
+        texture.Set(Sdf.AssetPath((fixtures / file).resolve().as_posix()))
+        samples = capture(phase, warmed=False)
+        return samples, pixels(f"environment-area-{phase}")[0]
+
+    reference, reference_pixels = use("dome-rgbe-reference.hdr", "exr-hdr-reference")
+    assert reference[0] != dark[0] and reference[1] != dark[1], reference
+    assert use("dome-rgb-half.exr", "exr-half") == (reference, reference_pixels)
+    assert use("dome-rgba-float.exr", "exr-float") == (reference, reference_pixels)
+    settings.domeLightTexturesVisible = False
+    assert capture("exr-hidden") == (reference[0], dark[1])
+    settings.domeLightTexturesVisible = True
+    assert use("missing-dome.exr", "exr-invalid") == (reference, reference_pixels)
+    dome.GetPrim().SetActive(False)
+    assert capture("exr-removed") == dark
 
 
 def _check_directional_shadow(app_controller, stage, pixels, root):

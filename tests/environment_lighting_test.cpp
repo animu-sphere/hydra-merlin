@@ -93,6 +93,19 @@ int main(int argc, char** argv) {
   std::vector<std::uint8_t> pixels;
   const auto uniform =
       merlin::render::LoadDiffuseEnvironment(uniform_path, &pixels);
+  const auto projected = merlin::render::ProjectDiffuseEnvironment(
+      uniform.width, uniform.height, pixels);
+  for (std::size_t i = 0; i < uniform.coefficients.size(); ++i) {
+    const auto& a = projected.coefficients[i];
+    const auto& b = uniform.coefficients[i];
+    assert(a.x == b.x && a.y == b.y && a.z == b.z);
+  }
+  const auto rgbe = merlin::render::EncodeEnvironmentRgbe({8.0F, 0.5F, 2.0F});
+  const std::array<std::uint8_t, 4> expected_rgbe{128, 8, 32, 132};
+  assert(rgbe == expected_rgbe);
+  const auto hdr = merlin::render::EvaluateDiffuseEnvironment(
+      merlin::render::ProjectDiffuseEnvironment(1, 1, rgbe), {0, 1, 0});
+  assert(Difference(hdr, {8.0F, 0.5F, 2.0F}) < 2.0e-6F);
   for (const auto& normal :
       {merlin::Vec3{0.0F, 1.0F, 0.0F}, merlin::Vec3{1.0F, 0.0F, 0.0F},
           merlin::Vec3{0.0F, 0.0F, -1.0F},

@@ -16,10 +16,14 @@ after its public API and release process are established.
 - A USD `DomeLight` with no texture supplies uniform colored diffuse light,
   specular reflections, off-screen refraction radiance, and a background with
   independent camera visibility.
+- Explicit Forward shades USD `DiskLight` on Vulkan and Metal with one-sided
+  diffuse and GGX integration, including scaled ellipses and area normalization.
+- USD `DomeLight` accepts scene-linear OpenEXR lat-long textures for diffuse
+  and specular lighting, off-screen refraction radiance, and the background.
 
 ### Changed
 
-- Updated the backend contract to 21 and the Forward shader ABI to 31.
+- Updated the backend contract to 22 and the Forward shader ABI to 32.
 
 ## [0.18.2] - 2026-12-01
 

@@ -1,5 +1,14 @@
 # Hydra test fixtures
 
+## Dome lighting
+
+The `dome-rgb-half.exr` and `dome-rgba-float.exr` fixtures are synthetic 16×8
+panoramas. The upper-left quadrant uses red radiance of 4 and the remaining
+pixels have blue radiance of 2. Green is 0.5 throughout. The other color
+channel is negative, and the float fixture has zero alpha.
+`dome-rgbe-reference.hdr` encodes the same RGB after clamping negatives to zero.
+The asymmetric pattern detects flips and the values above one detect clipping.
+
 ## Gaussian
 
 `leica-sofort-top8192.usdc` is a flattened OpenUSD crate containing one

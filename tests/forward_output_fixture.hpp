@@ -301,14 +301,17 @@ void VerifyForwardSpotLights(RenderWorld& world, Render render, Vec4 albedo) {
 
 // Measure the 64x64 +Z patch against a dense midpoint integral over the emitter.
 template <typename Render>
-void VerifyForwardRectLights(RenderWorld& world, Render render, float red_albedo) {
+void VerifyForwardAreaLights(RenderWorld& world, Render render, float red_albedo, LightType type) {
   const auto unlit = render();
-  LightDescriptor rect;
-  rect.type = LightType::Rect;
-  rect.color = {1, 0, 0};
-  rect.transform.values[14] = 1.5F;
-  rect.rect_shape = {1.0F, 0.5F};
-  auto handle = world.CreateLight(rect);
+  const bool disk = type == LightType::Disk;
+  LightDescriptor light;
+  light.type = type;
+  light.color = {1, 0, 0};
+  light.transform.values[14] = 1.5F;
+  light.rect_shape = {1.0F, 0.5F};
+  if (disk)
+    light.transform.values[5] = 0.5F;
+  auto handle = world.CreateLight(light);
   const auto check = [&](double width, double height, bool normalize) {
     const auto frame = render();
     const auto& counters = ForwardCounters(frame);
@@ -317,78 +320,92 @@ void VerifyForwardRectLights(RenderWorld& world, Render render, float red_albedo
         frame.depth.pixels != unlit.depth.pixels ||
         frame.prim_id.pixels != unlit.prim_id.pixels ||
         frame.instance_id.pixels != unlit.instance_id.pixels) {
-      throw std::runtime_error("rectangle light edits changed resources, depth or IDs");
+      throw std::runtime_error("area light edits changed resources, depth or IDs");
     }
     constexpr int subdivisions = 128;
     for (const auto x : {16, 24, 32, 47}) {
       const auto world_x = (2.0 * x + 1) / 64 - 1;
       double integral = 0.0;
       for (int i = 0; i < subdivisions; ++i) {
-        const double dx = width * ((i + 0.5) / subdivisions - 0.5) - world_x;
+        const double u = (i + 0.5) / subdivisions;
         for (int j = 0; j < subdivisions; ++j) {
-          const double dy = height * ((j + 0.5) / subdivisions - 0.5) - 1.0 / 64;
+          const double v = (j + 0.5) / subdivisions;
+          const double theta = 2.0 * std::numbers::pi * v;
+          const double sample_x = disk ? 0.5 * std::sqrt(u) * std::cos(theta) : u - 0.5;
+          const double sample_y = disk ? 0.5 * std::sqrt(u) * std::sin(theta) : v - 0.5;
+          const double dx = width * sample_x - world_x;
+          const double dy = height * sample_y - 1.0 / 64;
           const double distance_squared = 1.0 + dx * dx + dy * dy;
           // One emitter cosine, one receiver cosine, and inverse square.
           integral += 1.0 / (distance_squared * distance_squared);
         }
       }
+      const double area = width * height * (disk ? std::numbers::pi / 4.0 : 1.0);
       const double response = integral / (subdivisions * subdivisions) *
-          (normalize ? 1.0 : width * height);
+          (normalize ? 1.0 : area);
       const auto expected = std::lround(255 * red_albedo * response);
       const auto pixel = 32 * frame.color.row_pitch_bytes + x * 4;
       if (std::abs(int(frame.color.pixels[pixel]) - expected) > 1 ||
           frame.color.pixels[pixel + 1] != 0 || frame.color.pixels[pixel + 2] != 0) {
-        throw std::runtime_error("rectangle light disagrees with the diffuse integral");
+        throw std::runtime_error("area light disagrees with the diffuse integral");
       }
     }
     return frame.color.pixels;
   };
   const auto original = check(1, 0.5, false);
-  rect.transform.values[0] = 1.5F;
-  world.UpdateLight(handle, rect, ChangeAspect::Transform);
+  light.transform.values[0] = 1.5F;
+  world.UpdateLight(handle, light, ChangeAspect::Transform);
   const auto larger = check(1.5, 0.5, false);
-  rect.rect_shape.normalize = true;
-  world.UpdateLight(handle, rect, ChangeAspect::LightParameters);
+  light.rect_shape.normalize = true;
+  light.disk_shape.normalize = true;
+  world.UpdateLight(handle, light, ChangeAspect::LightParameters);
   const auto normalized = check(1.5, 0.5, true);
   if (original == larger || larger == normalized)
-    throw std::runtime_error("rectangle area or normalization did not change the image");
+    throw std::runtime_error("emitter area or normalization did not change the image");
 
   LightDescriptor dark;
   dark.intensity = 0;
-  const auto fill = world.CreateLight(dark);
-  world.Remove(handle);
-  handle = world.CreateLight(rect);
-  if (handle.value() <= fill.value() || check(1.5, 0.5, true) != normalized)
-    throw std::runtime_error("rectangle light changed in the second direct-light slot");
-  rect.transform.values[0] = -1.5F;
-  rect.transform.values[10] = -1.0F;
-  world.UpdateLight(handle, rect, ChangeAspect::Transform);
+  auto fill = world.CreateLight(dark);
+  // Other fixtures can recycle either slot, so place the emitter at the
+  // larger stable handle even when index and generation order differ.
+  if (handle.value() < fill.value()) {
+    world.UpdateLight(handle, dark, ChangeAspect::Transform | ChangeAspect::LightParameters);
+    world.UpdateLight(fill, light, ChangeAspect::Transform | ChangeAspect::LightParameters);
+    std::swap(handle, fill);
+  }
+  if (check(1.5, 0.5, true) != normalized)
+    throw std::runtime_error("area light changed in the second direct-light slot");
+  light.transform.values[0] = -1.5F;
+  light.transform.values[10] = -1.0F;
+  world.UpdateLight(handle, light, ChangeAspect::Transform);
   if (render().color.pixels != unlit.color.pixels)
-    throw std::runtime_error("a rectangle light facing away still contributed energy");
+    throw std::runtime_error("an area light facing away still contributed energy");
   world.Remove(handle);
   world.Remove(fill);
 }
 
 template <typename Render>
-void VerifyForwardRectSpecular(RenderWorld& world, Render render) {
+void VerifyForwardAreaSpecular(RenderWorld& world, Render render, LightType type) {
   const auto unlit = render();
-  LightDescriptor rect;
-  rect.type = LightType::Rect;
-  rect.color = {1, 0, 0};
-  rect.transform.values[14] = 1.5F;
-  rect.rect_shape = {1, 1, true, 0, 1};
-  const auto handle = world.CreateLight(rect);
+  LightDescriptor light;
+  light.type = type;
+  light.color = {1, 0, 0};
+  light.transform.values[14] = 1.5F;
+  light.rect_shape = {1, 1, true, 0, 1};
+  light.disk_shape = {0.5F, true, 0, 1};
+  const auto handle = world.CreateLight(light);
   const auto reflection = render();
   const auto center = 32 * reflection.color.row_pitch_bytes + 32 * 4;
   if (reflection.color.pixels[center] <= unlit.color.pixels[center] + 4 ||
       reflection.color.pixels[center + 1] != unlit.color.pixels[center + 1] ||
       reflection.color.pixels[center + 2] != unlit.color.pixels[center + 2]) {
-    throw std::runtime_error("rectangle light did not contribute isolated GGX reflection");
+    throw std::runtime_error("area light did not contribute isolated GGX reflection");
   }
-  rect.rect_shape.specular = 0;
-  world.UpdateLight(handle, rect, ChangeAspect::LightParameters);
+  light.rect_shape.specular = 0;
+  light.disk_shape.specular = 0;
+  world.UpdateLight(handle, light, ChangeAspect::LightParameters);
   if (render().color.pixels != unlit.color.pixels)
-    throw std::runtime_error("zero rectangle diffuse and specular still contributed energy");
+    throw std::runtime_error("zero area light diffuse and specular still contributed energy");
   world.Remove(handle);
 }
 

@@ -17,7 +17,7 @@
 
 namespace merlin::vulkan::shader_abi {
 
-inline constexpr std::uint32_t kVersion = 31;
+inline constexpr std::uint32_t kVersion = 32;
 inline constexpr std::uint32_t kArtifactSchemaVersion = 2;
 
 // Derived rather than spelled out so a schema bump cannot leave the runtime
@@ -65,7 +65,7 @@ struct alignas(16) MaterialConstants {
   std::array<float, render::kForwardDirectLightCount> spot_light_inner_angles;
   Mat4 world_to_shadow;
   Vec4 shadow_parameters;
-  std::array<render::ForwardRectLight, render::kForwardDirectLightCount> rect_lights;
+  std::array<render::ForwardAreaLight, render::kForwardDirectLightCount> area_lights;
 };
 
 // Table-backed Forward keeps indexed submission on the CPU while selecting a
@@ -503,7 +503,7 @@ static_assert(offsetof(MaterialConstants, spot_light_cones) == 784);
 static_assert(offsetof(MaterialConstants, spot_light_inner_angles) == 912);
 static_assert(offsetof(MaterialConstants, world_to_shadow) == 944);
 static_assert(offsetof(MaterialConstants, shadow_parameters) == 1008);
-static_assert(offsetof(MaterialConstants, rect_lights) == 1024);
+static_assert(offsetof(MaterialConstants, area_lights) == 1024);
 static_assert(alignof(MaterialConstants) == 16);
 static_assert(offsetof(MaterialConstants, base_color) == 0);
 static_assert(offsetof(MaterialConstants, light_direction_intensity) == 16);

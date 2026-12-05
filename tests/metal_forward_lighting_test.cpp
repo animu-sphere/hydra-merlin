@@ -91,7 +91,9 @@ void RunFixture(merlin::render::Backend& backend, merlin::Vec4 albedo,
     return Render(backend, extractor.snapshot(), {0, merlin::render::ToneMapping::None}, true);
   };
   merlin::tests::VerifyForwardSpotLights(world, render_lights, albedo);
-  merlin::tests::VerifyForwardRectLights(world, render_lights, albedo.x);
+  for (const auto type : {merlin::LightType::Rect, merlin::LightType::Disk}) {
+    merlin::tests::VerifyForwardAreaLights(world, render_lights, albedo.x, type);
+  }
   const auto diffuse_material = material;
   material.features |= merlin::MaterialFeature::ForwardSpecular;
   material.parameters.metallic = 1;
@@ -104,7 +106,9 @@ void RunFixture(merlin::render::Backend& backend, merlin::Vec4 albedo,
   camera.projection.values[10] = -1.0F;
   camera.projection.values[14] = 1.0F;
   world.UpdateCamera(camera_handle, camera);
-  merlin::tests::VerifyForwardRectSpecular(world, render_lights);
+  for (const auto type : {merlin::LightType::Rect, merlin::LightType::Disk}) {
+    merlin::tests::VerifyForwardAreaSpecular(world, render_lights, type);
+  }
   camera.projection = {};
   world.UpdateCamera(camera_handle, camera);
   material = diffuse_material;

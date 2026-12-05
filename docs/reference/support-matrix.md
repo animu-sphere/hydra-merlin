@@ -122,7 +122,7 @@ between separately produced OpenUSD SDKs remain the operator's responsibility.
 | Versioned dependency and package metadata | Supported | Available as installed JSON |
 | Tag-driven SDK release automation | Supported | Available for stable SemVer tags: Windows/Linux Core and macOS Apple Silicon Core + Metal, with metadata sidecars and SHA-256 checksums |
 | Hydra 2 indexed/face-varying mesh primvars and robust triangulation | Supported | Available with persistent per-path source caches, semantic revisions, and changed-range upload; OpenUSD 26.05 may emit a coarse `primvars` locator, which is value-compared before rebuild/upload |
-| Hydra material and light translation | Supported (subset) | Authored bindings, distant lights, point-mode USD `SphereLight` with optional spot shaping, uniform `RectLight`, HDR and textureless `DomeLight`, basic `UsdPreviewSurface`/`UsdUVTexture`, and selected MaterialX Standard Surface constants and direct UV0 images. The subset includes specular dome reflections, emission, opacity masks, and screen-space dielectric transmission. OpenUSD needs MaterialX file-format support for external `.mtlx` references. See [Forward lighting and output](#forward-lighting-and-output) and the [Open Chess Set gate](../guides/forward-validation.md#open-chess-set). |
+| Hydra material and light translation | Supported (subset) | Authored bindings, distant lights, point-mode USD `SphereLight` with optional spot shaping, uniform `RectLight` and `DiskLight`, Radiance HDR, OpenEXR and textureless `DomeLight`, basic `UsdPreviewSurface`/`UsdUVTexture`, and selected MaterialX Standard Surface constants and direct UV0 images. The subset includes specular dome reflections, emission, opacity masks, and screen-space dielectric transmission. OpenUSD needs MaterialX file-format support for external `.mtlx` references. See [Forward lighting and output](#forward-lighting-and-output) and the [Open Chess Set gate](../guides/forward-validation.md#open-chess-set). |
 | Slang shader source and Metal compile gate | Supported | Slang is the Forward source of truth; conventional and bindless SPIR-V plus conventional Metal/reflection artifacts are packaged under `shaders/v2`, with Metal non-uniform bindless access explicitly falling back to conventional Forward |
 | Shader module and target-artifact identity | Supported | Available: one host-neutral contract keys generated and handwritten Slang. Module identity covers source and include content, recovered from the compiler's own depfile; a separate artifact key adds compiler, target, profile, capability, layout, optimization, debug, and target-option policy. The build writes both into the shader manifest and a test recomputes every one of them through the contract |
 | MaterialXGenSlang material-function prototype | Experimental | Available: optional `Merlin::MaterialX` emits deterministic graph-only Slang functions and renderer-owned minimum Standard Surface results for constants, image/UV0/world-normal, add/multiply/mix, `base`, `base_color`, `metalness`, `specular_roughness`, and `normal`. Portable library/include fingerprints feed topology-only module keys separated from parameter/resource state. Registered parameter-only and texture/sampler artifacts execute in renderer-owned Vulkan Forward after ABI/reflection checks, reuse pipelines across value and texture-content edits, and report structured fallback/capability telemetry. The same sources retain installed SPIR-V, Metal-target, and reflection evidence. Arbitrary graphs, generated tangent-space normal mapping, production IBL and generated Hydra execution remain outside the prototype. |
@@ -167,16 +167,17 @@ they are not implied to work by the availability of the surrounding adapter.
 
 - The native diagnostic profile uses one unshadowed directional source and
   the packaged diffuse SH environment. Explicit Forward uses up to eight
-  directional, point, spot and rectangle sources in stable handle order.
+  directional, point, spot, rectangle and disk sources in stable handle order.
   Hydra accepts point-mode `SphereLight`, including `ShapingAPI` cone angle
-  and softness, and selects one Radiance HDR or textureless dome in scene-path
-  order. Rectangle lights use a fixed 16-sample integration with independent
+  and softness, and selects one Radiance HDR, OpenEXR or textureless dome in
+  scene-path order. Rectangle and disk lights use a fixed 16-sample integration with independent
   diffuse and GGX weights. Very close receivers and near-mirror highlights can
-  show sampling error. Rectangle shading passed native image checks on all four
-  Windows Vulkan Forward paths. OpenUSD 26.08 usdview Tier 0 and HgiVulkan matched
-  all eleven rectangle and textureless-dome captures on RTX A5000. The Metal
-  shader generation and ABI checks passed, with native execution pending.
-  Textured area emitters, additional area-light shapes,
+  show sampling error. Both shapes pass native image checks on all four
+  Windows Vulkan Forward paths. OpenUSD 26.08 usdview Tier 0 and HgiVulkan
+  matched the area and dome captures on RTX A5000, including live radius edits
+  and OpenEXR/Radiance image equivalence. The Metal shader generation and ABI
+  checks passed, with native execution pending for these additions.
+  Textured area emitters, sphere and cylinder area lights,
   area shadows, focus and IES shaping, other dome projections, and multiple-dome
   lighting remain unsupported. Spot lighting passes image checks on all four Windows
   Vulkan Forward paths and in usdview Tier 0 and HgiVulkan. Apple M3 passes the
