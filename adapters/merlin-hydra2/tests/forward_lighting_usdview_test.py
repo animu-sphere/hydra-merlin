@@ -172,7 +172,7 @@ def _check_forward_lighting(app_controller):
     _check_forward_output(app_controller, shader, camera_attr, static, root, ext)
     _check_host_light_switches(app_controller, stage, shader, root, ext, _render_phase)
     _check_point_light(app_controller, stage, pixels)
-    _check_rect_and_uniform_dome(app_controller, stage, root, ext, pixels)
+    _check_environment_and_area_lighting(app_controller, stage, root, ext, pixels)
     _check_directional_shadow(app_controller, stage, pixels, root)
 
 
@@ -288,7 +288,7 @@ def _check_point_light(app_controller, stage, pixels):
     assert sample("disabled", 0, "spot") == baseline
 
 
-def _check_rect_and_uniform_dome(app_controller, stage, root, ext, pixels):
+def _check_environment_and_area_lighting(app_controller, stage, root, ext, pixels):
     settings = app_controller._dataModel.viewSettings
     stage.GetPrimAtPath("/ForwardPointLight").SetActive(False)
     settings.enableSceneLights = True
@@ -303,6 +303,34 @@ def _check_rect_and_uniform_dome(app_controller, stage, root, ext, pixels):
                 assert event[field] == 0, (phase, field, event[field])
         image = QImage(f"{root}-{phase}{ext}")
         return pixels(phase)[1], image.pixelColor(8, 8).getRgb()[:3]
+
+    def check_temperature(light, name):
+        color = light.GetColorAttr()
+        original_color = color.Get()
+        authored = Gf.Vec3f(0.5, 0.75, 0.9)
+        white = UsdLux.BlackbodyTemperatureAsRgb(6500)
+        warm = UsdLux.BlackbodyTemperatureAsRgb(3000)
+        tint = Gf.Vec3f(*(warm[i] / white[i] for i in range(3)))
+        color.Set(Gf.CompMult(authored, tint))
+        reference = capture(f"{name}-temperature-reference")
+
+        color.Set(authored)
+        enabled = light.CreateEnableColorTemperatureAttr(True)
+        temperature = light.CreateColorTemperatureAttr(3000)
+        assert capture(f"{name}-temperature-warm") == reference
+
+        temperature.Set(999)
+        color.Set(Gf.Vec3f(1))
+        assert capture(f"{name}-temperature-invalid") == reference
+
+        color.Set(authored)
+        temperature.Clear()
+        neutral = capture(f"{name}-temperature-neutral")
+        assert neutral != reference, (name, neutral, reference)
+        enabled.Set(False)
+        temperature.Set(999)
+        assert capture(f"{name}-temperature-disabled") == neutral
+        color.Set(original_color)
 
     dark = capture("unlit")
     rect = UsdLux.RectLight.Define(stage, "/ForwardRectangle")
@@ -326,6 +354,14 @@ def _check_rect_and_uniform_dome(app_controller, stage, root, ext, pixels):
     assert capture("rect-back") == dark
     rotation.Set(0)
     assert capture("rect-restored") == large
+    normalize = rect.CreateNormalizeAttr(True)
+    rect.GetIntensityAttr().Set(math.pi / 4)
+    exposure = rect.CreateExposureAttr(1)
+    assert capture("rect-normalized-exposure") == large
+    normalize.Set(False)
+    rect.GetIntensityAttr().Set(math.pi)
+    exposure.Set(0)
+    check_temperature(rect, "rect")
 
     dome = UsdLux.DomeLight.Define(stage, "/ForwardUniformDome")
     dome.CreateColorAttr(Gf.Vec3f(0, 0.5, 0))
@@ -364,6 +400,7 @@ def _check_rect_and_uniform_dome(app_controller, stage, root, ext, pixels):
     assert capture("disk-back") == dark
     rotation.Set(0)
     assert capture("disk-restored") == (large, background)
+    check_temperature(disk, "disk")
     disk.GetPrim().SetActive(False)
 
     fixtures = Path(os.environ["MERLIN_USDVIEW_SMOKE_HELPERS"]).parent / "fixtures"
@@ -381,6 +418,7 @@ def _check_rect_and_uniform_dome(app_controller, stage, root, ext, pixels):
     assert reference[0] != dark[0] and reference[1] != dark[1], reference
     assert use("dome-rgb-half.exr", "exr-half") == (reference, reference_pixels)
     assert use("dome-rgba-float.exr", "exr-float") == (reference, reference_pixels)
+    check_temperature(dome, "exr")
     settings.domeLightTexturesVisible = False
     assert capture("exr-hidden") == (reference[0], dark[1])
     settings.domeLightTexturesVisible = True

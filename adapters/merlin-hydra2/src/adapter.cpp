@@ -52,6 +52,7 @@
 #include <pxr/imaging/pxOsd/tokens.h>
 #include <pxr/usd/ar/resolver.h>
 #include <pxr/usd/sdf/assetPath.h>
+#include <pxr/usd/usdLux/blackbody.h>
 
 #include <merlin/core/render_world.hpp>
 #include <merlin/core/diagnostic.hpp>
@@ -4014,6 +4015,39 @@ private:
   std::shared_ptr<SceneBridge> bridge_;
 };
 
+const char* ApplyForwardLightColorTemperature(HdSceneDelegate* delegate,
+    const SdfPath& path, merlin::Vec4& color) {
+  const auto enabled =
+      delegate->GetLightParamValue(path, HdLightTokens->enableColorTemperature);
+  if (!enabled.IsEmpty() && !enabled.IsHolding<bool>()) {
+    return "Light enableColorTemperature must be a bool";
+  }
+  if (enabled.IsEmpty() || !enabled.UncheckedGet<bool>()) {
+    return nullptr;
+  }
+
+  constexpr float neutral_kelvin = 6500.0F;
+  float kelvin = neutral_kelvin;
+  const auto temperature =
+      delegate->GetLightParamValue(path, HdLightTokens->colorTemperature);
+  if ((!temperature.IsEmpty() && !ReadScalar(temperature, kelvin)) ||
+      !(kelvin >= 1000.0F && kelvin <= 10000.0F)) {
+    return "Light colorTemperature must be in [1000, 10000] Kelvin when enabled";
+  }
+
+  // The blackbody routine normalizes luminance. Set the Rec. 709 white point
+  // per channel so that the LightAPI's default temperature is neutral.
+  static const auto white = UsdLuxBlackbodyTemperatureAsRgb(neutral_kelvin);
+  const auto tint = UsdLuxBlackbodyTemperatureAsRgb(kelvin);
+  color.x *= tint[0] / white[0];
+  color.y *= tint[1] / white[1];
+  color.z *= tint[2] / white[2];
+  if (!std::isfinite(color.x) || !std::isfinite(color.y) || !std::isfinite(color.z)) {
+    return "Light color after applying colorTemperature must be finite";
+  }
+  return nullptr;
+}
+
 class HdMerlinDirectLight final : public HdLight {
 public:
   HdMerlinDirectLight(const SdfPath& id, std::shared_ptr<SceneBridge> bridge,
@@ -4179,6 +4213,12 @@ public:
                             "representable diffuse response");
         return;
       }
+      if (area) {
+        if (const auto* error = ApplyForwardLightColorTemperature(delegate, GetId(), color)) {
+          reject(error);
+          return;
+        }
+      }
       requested.color = {color.x, color.y, color.z};
       requested.intensity = *response;
       aspects |= merlin::ChangeAspect::LightParameters;
@@ -4287,12 +4327,20 @@ public:
       invalid("Dome color, intensity and exposure must be numeric");
       return;
     }
+    if (!std::isfinite(intensity) || intensity < 0.0F || !std::isfinite(exposure) ||
+        !(std::isfinite(color.x) && color.x >= 0.0F && std::isfinite(color.y) &&
+            color.y >= 0.0F && std::isfinite(color.z) && color.z >= 0.0F)) {
+      invalid("Dome light requires finite nonnegative color and intensity, and finite exposure");
+      return;
+    }
+    if (const auto* error = ApplyForwardLightColorTemperature(delegate, GetId(), color)) {
+      invalid(error);
+      return;
+    }
     const auto energy = intensity * std::exp2(exposure);
     const merlin::Vec3 scale{color.x * energy, color.y * energy, color.z * energy};
-    if (!std::isfinite(energy) || intensity < 0.0F || !std::isfinite(exposure) ||
-        !std::isfinite(scale.x) || !std::isfinite(scale.y) || !std::isfinite(scale.z) ||
-        color.x < 0.0F || color.y < 0.0F || color.z < 0.0F) {
-      invalid("Dome light requires finite color, intensity and exposure");
+    if (!std::isfinite(scale.x) || !std::isfinite(scale.y) || !std::isfinite(scale.z)) {
+      invalid("Dome light requires representable radiance after applying exposure");
       return;
     }
     GfMatrix4d world_to_environment(1.0);

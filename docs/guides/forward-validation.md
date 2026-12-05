@@ -105,10 +105,16 @@ The same gate edits a point-mode `SphereLight` through point and spot phases.
 It checks cone softness against the expected center intensity and requires
 exact image recovery after a rejected cone edit or a restored orientation.
 The `environment-area-*.png` captures cover live rectangle width, disk radius,
-rotation edits, and recovery after invalid dimensions. The textureless dome
-checks cover mixed lighting, exposure, and independent background visibility.
+rotation edits, recovery after invalid dimensions, and rectangle normalization
+combined with exposure. The textureless dome checks cover mixed lighting,
+exposure, and independent background visibility.
 The OpenEXR checks compare decoded RGB half and RGBA float panoramas against
 the corresponding Radiance image and exercise missing-asset recovery.
+For rectangles, disks, and an OpenEXR dome, the gate compares temperature
+tinting with an equivalent authored RGB color, checks the neutral default
+and recovery from an out-of-range temperature, and requires no geometry uploads
+or new pipelines during the edits. Dome checks sample both a lit surface and
+the background.
 The native Forward output fixtures compare rectangle and disk diffuse shading
 with dense numerical integrals and check area normalization, GGX, depth and
 picking.

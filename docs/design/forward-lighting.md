@@ -90,6 +90,18 @@ An authored rectangle texture uses the light's uniform color with a diagnostic.
 Hydra keeps the previous valid light when a transform or parameter edit is
 invalid. Valid light edits retain resident geometry and material pipelines.
 
+### Color temperature
+
+USD rectangle, disk, and dome lights honor `inputs:enableColorTemperature`.
+When enabled, Hydra derives a scene-linear Rec. 709 tint from OpenUSD's
+blackbody RGB conversion and multiplies it into `inputs:color`. It normalizes
+each channel to the 6500 K white point so the default leaves the authored
+color unchanged. The supported range is 1000 to 10000 K, inclusive. Invalid
+enabled temperatures retain the previous valid light when present. A disabled
+temperature has no effect. The tinted dome radiance feeds diffuse lighting,
+reflections, refraction on a screen-space miss, and the background.
+[OpenUSD LightAPI](https://openusd.org/release/user_guides/schemas/usdLux/LightAPI.html)
+
 ## Directional shadows
 
 Explicit Forward gives the first enabled, nonzero directional light in stable

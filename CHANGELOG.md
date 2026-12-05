@@ -20,6 +20,8 @@ after its public API and release process are established.
   diffuse and GGX integration, including scaled ellipses and area normalization.
 - USD `DomeLight` accepts scene-linear OpenEXR lat-long textures for diffuse
   and specular lighting, off-screen refraction radiance, and the background.
+- USD `RectLight`, `DiskLight`, and `DomeLight` apply enabled color temperature
+  to their authored color, with a neutral 6500 K default and live edits.
 
 ### Changed
 
