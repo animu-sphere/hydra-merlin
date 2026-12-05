@@ -594,6 +594,28 @@ if(TARGET Merlin::MaterialX)
       set_tests_properties(merlin-materialx-metal-forward-reflection PROPERTIES
         LABELS "materials;materialx;abi;shader;metal"
         FIXTURES_REQUIRED "merlin-materialx-target-artifacts;merlin-materialx-metal-forward-artifacts")
+      if(TARGET Merlin::Metal)
+        add_executable(merlin-generated-material-metal-tests generated_material_metal_test.cpp)
+        merlin_target_defaults(merlin-generated-material-metal-tests)
+        target_link_libraries(merlin-generated-material-metal-tests PRIVATE Merlin::MaterialX Merlin::Metal)
+        add_test(NAME merlin-metal-generated-material
+          COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/generated_material_metal_test.py"
+            "${MERLIN_XCRUN_EXECUTABLE}" "${CMAKE_CURRENT_BINARY_DIR}"
+            "$<TARGET_FILE:merlin-generated-material-metal-tests>"
+            "${_merlin_materialx_data_root}"
+            "${_merlin_materialx_artifact_source_dir}/standard-surface.mtlx"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/gltf-pbr.mtlx"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/open-pbr.mtlx"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/standard-surface-normalmap.mtlx")
+        # Shader instrumentation perturbs the handwritten argument-buffer
+        # normal sample on macOS 15. Keep API validation on for image parity.
+        set_tests_properties(merlin-metal-generated-material PROPERTIES
+          LABELS "gpu;materials;materialx;metal"
+          SKIP_RETURN_CODE 77
+          ENVIRONMENT "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=0"
+          FIXTURES_REQUIRED "merlin-materialx-logical-reflection;merlin-materialx-metal-forward-artifacts")
+      endif()
     endif()
 
     add_executable(merlin-material-target-reflection-tests
@@ -625,6 +647,7 @@ if(TARGET Merlin::MaterialX)
     set_tests_properties(merlin-material-target-reflection PROPERTIES
       LABELS "materials;materialx;abi;shader;spirv;metal"
       FIXTURES_REQUIRED merlin-materialx-target-artifacts
+      FIXTURES_SETUP merlin-materialx-logical-reflection
     )
 
   endif()

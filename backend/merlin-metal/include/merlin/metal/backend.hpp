@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 
@@ -109,6 +110,29 @@ struct PresentationOptions {
   RenderOverlay render_overlay{};
 };
 
+struct GeneratedMaterialParameterBinding {
+  MaterialParameterLayoutEntry layout;
+  std::uint32_t offset{};
+  std::uint32_t array_stride{};
+};
+
+struct GeneratedMaterialResourceBinding {
+  MaterialResourceLayoutEntry layout;
+  std::uint32_t texture_index{};
+  std::uint32_t sampler_index{};
+};
+
+// Renderer-composed Metal libraries for one module. Both Forward fragments use
+// the same reflected material bindings and the renderer's conventional vertex.
+struct GeneratedMaterialArtifact {
+  std::string module_key;
+  std::filesystem::path forward_library;
+  std::filesystem::path opaque_capture_library;
+  std::uint32_t parameter_buffer_size{};
+  std::vector<GeneratedMaterialParameterBinding> parameters;
+  std::vector<GeneratedMaterialResourceBinding> resources;
+};
+
 struct BackendOptions {
   std::uint32_t texture_capacity{128};
   std::uint32_t sampler_capacity{32};
@@ -122,6 +146,7 @@ struct BackendOptions {
   // These private buffers are not charged to the mesh/texture heap above.
   std::uint64_t gaussian_residency_budget_bytes{1024ULL * 1024ULL * 1024ULL};
   std::uint64_t gaussian_scratch_budget_bytes{1024ULL * 1024ULL * 1024ULL};
+  std::vector<GeneratedMaterialArtifact> generated_material_artifacts;
 };
 
 struct MetalStatistics {
