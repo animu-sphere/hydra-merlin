@@ -1,0 +1,24 @@
+// Compose after the renderer's Forward policy and the generated surface module.
+// Both backends construct the same MaterialInputs from their Forward geometry.
+[ForceInline]
+float4 ShadeGeneratedForwardSurface(ForwardVertexOutput input, bool front_facing,
+    MaterialConstants constants, DrawConstants draw,
+    Texture2D<float4> specular_environment, bool opaque_capture = false,
+    bool sample_opaque_scene = true)
+{
+    SurfaceGeometry surface = BuildForwardSurface(input, front_facing, constants, draw);
+    MaterialInputs material_inputs = {};
+    material_inputs.normalWorld = surface.shading_normal_base;
+    material_inputs.texcoord_0 = input.texture_coordinate;
+#if defined(MERLIN_MATERIAL_INPUT_TANGENT_FRAME)
+    material_inputs.tangentWorld = surface.tangent.xyz;
+    material_inputs.bitangentWorld = surface.bitangent;
+#endif
+    MaterialResult evaluated = evaluateMaterial(material_inputs);
+    surface.shading_normal = ResolveShadingNormal(surface, evaluated.shading_normal);
+    return ShadeEvaluatedForward(input, surface, constants,
+        float4(evaluated.base_color, input.color.a),
+        float2(evaluated.metalness, evaluated.specular_roughness),
+        DefaultEmissiveSample(constants), draw, specular_environment,
+        opaque_capture, sample_opaque_scene);
+}

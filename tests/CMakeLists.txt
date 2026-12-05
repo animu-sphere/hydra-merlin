@@ -532,6 +532,33 @@ if(TARGET Merlin::MaterialX)
           FIXTURES_REQUIRED merlin-materialx-generated-module
           FIXTURES_SETUP merlin-materialx-target-artifacts)
       endforeach()
+      foreach(pass IN ITEMS forward opaque)
+        set(entry merlin_fragment_materialx)
+        if(pass STREQUAL "opaque")
+          set(entry merlin_fragment_opaque_materialx)
+        endif()
+        set(artifact "${CMAKE_CURRENT_BINARY_DIR}/materialx-${pass}-${surface}.metal")
+        set(test "merlin-materialx-${surface}-metal-${pass}-compile")
+        add_test(NAME "${test}"
+          COMMAND "${MERLIN_MATERIALX_TEST_SLANGC}"
+            "${PROJECT_SOURCE_DIR}/backend/merlin-metal/shaders/forward-materialx-metal.slang"
+            "-DMERLIN_MATERIAL_MODULE=\"materialx-${surface}.slang\""
+            -I "${CMAKE_CURRENT_BINARY_DIR}"
+            -I "${_merlin_materialx_artifact_source_dir}"
+            -entry "${entry}"
+            -stage fragment
+            -target metal
+            -profile metallib_2_4
+            -matrix-layout-column-major
+            -O2
+            -warnings-as-errors all
+            -reflection-json "${artifact}.reflection.json"
+            -o "${artifact}")
+        set_tests_properties("${test}" PROPERTIES
+          LABELS "materials;materialx;shader;metal;${surface}"
+          FIXTURES_REQUIRED merlin-materialx-generated-module
+          FIXTURES_SETUP merlin-materialx-metal-forward-artifacts)
+      endforeach()
       if(TARGET Merlin::Vulkan)
         set(artifact "${CMAKE_CURRENT_BINARY_DIR}/materialx-forward-${surface}.spv")
         add_test(NAME merlin-materialx-${surface}-vulkan-forward-compile
@@ -539,6 +566,7 @@ if(TARGET Merlin::MaterialX)
             "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/vulkan-forward-standard-surface-wrapper.slang"
             "-DMERLIN_MATERIAL_MODULE=\"materialx-${surface}.slang\""
             -I "${CMAKE_CURRENT_BINARY_DIR}"
+            -I "${_merlin_materialx_artifact_source_dir}"
             -I "${PROJECT_SOURCE_DIR}/backend/merlin-vulkan/shaders"
             -entry merlin_materialx_standard_surface_forward_fragment
             -stage fragment
@@ -557,6 +585,16 @@ if(TARGET Merlin::MaterialX)
           FIXTURES_SETUP merlin-materialx-vulkan-forward-artifact)
       endif()
     endforeach()
+
+    if(Python3_Interpreter_FOUND)
+      add_test(NAME merlin-materialx-metal-forward-reflection
+        COMMAND "${Python3_EXECUTABLE}" -B
+          "${CMAKE_CURRENT_SOURCE_DIR}/materialx_metal_forward_reflection_test.py"
+          "${CMAKE_CURRENT_BINARY_DIR}")
+      set_tests_properties(merlin-materialx-metal-forward-reflection PROPERTIES
+        LABELS "materials;materialx;abi;shader;metal"
+        FIXTURES_REQUIRED "merlin-materialx-target-artifacts;merlin-materialx-metal-forward-artifacts")
+    endif()
 
     add_executable(merlin-material-target-reflection-tests
       material_target_reflection_test.cpp

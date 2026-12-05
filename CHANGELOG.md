@@ -20,6 +20,10 @@ after its public API and release process are established.
 - Generated MaterialX surfaces accept a direct `normalmap` with scalar or
   per-axis scale. Vulkan Forward supplies the shared world-space tangent frame
   and keeps the base shading normal when a fragment has no usable frame.
+- GPU-free validation compiles the four generated MaterialX surface fixtures
+  into Metal Forward and opaque capture shaders and checks their reflected
+  bindings. The Vulkan image gate reports first-use and warm timings and
+  verifies reuse of generated pipelines and shader modules after material edits.
 
 ### Fixed
 

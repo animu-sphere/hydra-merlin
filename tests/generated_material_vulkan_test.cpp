@@ -54,13 +54,51 @@ void Require(bool condition, const char* message) {
 }
 
 bool MatchingForwardImages(const merlin::vulkan::RenderResult& actual,
-    const merlin::vulkan::RenderResult& expected) {
+    const merlin::vulkan::RenderResult& expected, std::uint8_t color_tolerance = 2) {
   return actual.depth.pixels == expected.depth.pixels &&
          actual.prim_id.pixels == expected.prim_id.pixels &&
          actual.instance_id.pixels == expected.instance_id.pixels &&
          std::equal(actual.color.pixels.begin(), actual.color.pixels.end(),
              expected.color.pixels.begin(), expected.color.pixels.end(),
-             [](auto channel, auto wanted) { return Near(channel, wanted); });
+             [color_tolerance](auto channel, auto wanted) {
+               return Near(channel, wanted, color_tolerance);
+             });
+}
+
+bool ReusedGeneratedPipeline(const merlin::vulkan::RenderResult& result) {
+  return result.counters.pipeline_creation_count == 0 &&
+         result.counters.shader_module_cache_misses == 0 &&
+         result.counters.generated_material_draw_count == 1 &&
+         result.counters.generated_material_fallback_count == 0 &&
+         result.material_diagnostics.empty();
+}
+
+void ReportForwardTimings(std::string_view fixture, merlin::vulkan::Renderer& renderer,
+    const merlin::vulkan::RenderResult& first, const auto& render) {
+  Require(first.counters.pipeline_creation_count > 0 &&
+              first.counters.shader_module_cache_misses > 0 &&
+              first.counters.generated_material_draw_count == 1 &&
+              first.material_diagnostics.empty(),
+      "first measured frame did not load and create its generated pipeline");
+  for (std::uint32_t frame = 0; frame < renderer.statistics().frame_context_count; ++frame) {
+    (void)render();
+  }
+  std::array<std::uint64_t, 9> backend_times{};
+  std::array<std::uint64_t, 9> gpu_times{};
+  for (std::size_t index = 0; index < backend_times.size(); ++index) {
+    const auto warmed = render();
+    Require(ReusedGeneratedPipeline(warmed) && MatchingForwardImages(warmed, first, 0),
+        "repeated frame changed its AOVs or missed the generated pipeline/module cache");
+    backend_times[index] = warmed.cpu_timings.backend_total_ns;
+    gpu_times[index] = warmed.cpu_timings.gpu_execution_ns;
+  }
+  std::ranges::sort(backend_times);
+  std::ranges::sort(gpu_times);
+  std::cout << fixture << " Forward (64x64, color/depth/ID readback): "
+            << "first_backend_ns=" << first.cpu_timings.backend_total_ns
+            << " warm_median_backend_ns=" << backend_times[backend_times.size() / 2]
+            << " first_gpu_ns=" << first.cpu_timings.gpu_execution_ns
+            << " warm_median_gpu_ns=" << gpu_times[gpu_times.size() / 2] << '\n';
 }
 
 enum class PbrSurface { Gltf, OpenPbr };
@@ -181,6 +219,7 @@ void VerifyPbrForward(merlin::vulkan::Renderer& renderer,
     world.UpdateMaterial(material, generated);
   };
   const auto first = render();
+  ReportForwardTimings(gltf ? "glTF PBR lit" : "OpenPBR lit", renderer, first, render);
   compare(first);
 
   if (gltf) {
@@ -201,9 +240,8 @@ void VerifyPbrForward(merlin::vulkan::Renderer& renderer,
   }
   reference.parameters.metallic = 0.0F;
   const auto changed = render();
-  Require(changed.counters.pipeline_creation_count == 0 &&
-              changed.color.pixels != first.color.pixels,
-      "PBR edit did not change the image on the cached generated pipeline");
+  Require(ReusedGeneratedPipeline(changed) && changed.color.pixels != first.color.pixels,
+      "PBR edit did not change the image on the cached generated pipeline and shader module");
   compare(changed);
 }
 
@@ -339,26 +377,7 @@ void VerifyNormalMapForward(merlin::vulkan::Renderer& renderer,
       continue;
     }
 
-    for (std::uint32_t frame = 0; frame < renderer.statistics().frame_context_count; ++frame) {
-      (void)render(view);
-    }
-    std::array<std::uint64_t, 9> backend_times{};
-    std::array<std::uint64_t, 9> gpu_times{};
-    for (std::size_t index = 0; index < backend_times.size(); ++index) {
-      const auto warmed = render(view);
-      Require(warmed.color.pixels == first.color.pixels &&
-                  warmed.counters.pipeline_creation_count == 0,
-          "repeated normalmap draw changed or recreated its pipeline");
-      backend_times[index] = warmed.cpu_timings.backend_total_ns;
-      gpu_times[index] = warmed.cpu_timings.gpu_execution_ns;
-    }
-    std::ranges::sort(backend_times);
-    std::ranges::sort(gpu_times);
-    std::cout << "normalmap Forward (64x64, color/depth/ID readback): "
-              << "first_backend_ns=" << first.cpu_timings.backend_total_ns
-              << " warm_median_backend_ns=" << backend_times[backend_times.size() / 2]
-              << " first_gpu_ns=" << first.cpu_timings.gpu_execution_ns
-              << " warm_median_gpu_ns=" << gpu_times[gpu_times.size() / 2] << '\n';
+    ReportForwardTimings("Standard Surface normal view", renderer, first, [&] { return render(view); });
     compare(first, view);
     compare(render(merlin::render::DebugView::None), merlin::render::DebugView::None);
 
@@ -367,15 +386,14 @@ void VerifyNormalMapForward(merlin::vulkan::Renderer& renderer,
     reference.parameters.normal_scale = 0.5F;
     world.UpdateMaterial(material, generated, merlin::ChangeAspect::MaterialParameters);
     const auto scaled = render(view);
-    Require(scaled.color.pixels != first.color.pixels &&
-                scaled.counters.pipeline_creation_count == 0,
+    Require(scaled.color.pixels != first.color.pixels && ReusedGeneratedPipeline(scaled),
         "normalmap scale edit did not change the result on the cached pipeline");
     compare(scaled, view);
     texture.pixels = {100, 165, 240, 255};
     world.UpdateTexture(texture_handle, texture);
     const auto changed_texture = render(view);
     Require(changed_texture.color.pixels != scaled.color.pixels &&
-                changed_texture.counters.pipeline_creation_count == 0,
+                ReusedGeneratedPipeline(changed_texture),
         "normalmap texture edit did not change the result on the cached pipeline");
     compare(changed_texture, view);
     texture.pixels.assign(map.texel.begin(), map.texel.end());
@@ -384,8 +402,7 @@ void VerifyNormalMapForward(merlin::vulkan::Renderer& renderer,
     generated.generated_parameters.key = module.instance_key;
     world.UpdateMaterial(material, generated, merlin::ChangeAspect::MaterialParameters);
     const auto restored = render(view);
-    Require(restored.color.pixels == first.color.pixels &&
-                restored.counters.pipeline_creation_count == 0,
+    Require(MatchingForwardImages(restored, first, 0) && ReusedGeneratedPipeline(restored),
         "restoring normalmap inputs did not recover the original image");
   }
 }
@@ -678,14 +695,24 @@ int main(int argc, char** argv) {
   world.UpdateInstance(instance_handle, instance,
       merlin::ChangeAspect::MaterialBinding);
   const auto textured = render();
-  assert(textured.counters.generated_material_draw_count == 1);
-  assert(textured.counters.generated_material_fallback_count == 0);
-  assert(textured.material_diagnostics.empty());
+  ReportForwardTimings("Standard Surface unlit", *renderer, textured, render);
   // texture * tint * Standard Surface base:
   // (128/255, 64/255, 1) * (0.8, 0.6, 0.4) * 0.9.
   assert(Near(CenterChannel(textured, 0), 92));
   assert(Near(CenterChannel(textured, 1), 35));
   assert(Near(CenterChannel(textured, 2), 92));
+
+  merlin::MaterialDescriptor standard_reference;
+  standard_reference.features = merlin::MaterialFeature::BaseColorTexture;
+  standard_reference.parameters.base_color = {0.8F * 0.9F, 0.6F * 0.9F, 0.4F * 0.9F, 1.0F};
+  standard_reference.base_color_texture =
+      merlin::TextureBinding{generated_texture_handle, generated_sampler_handle, 0};
+  world.UpdateMaterial(standard_material_handle, standard_reference);
+  Require(MatchingForwardImages(textured, render()),
+      "textured Standard Surface disagrees with handwritten Forward");
+  world.UpdateMaterial(standard_material_handle, standard_material);
+  Require(ReusedGeneratedPipeline(render()),
+      "returning from handwritten Forward did not reuse the generated pipeline and shader module");
 
   const auto set_placement_parameter = [&](std::string_view name,
                                              merlin::MaterialValue value) {
@@ -700,9 +727,7 @@ int main(int argc, char** argv) {
     world.UpdateMaterial(standard_material_handle, standard_material,
         merlin::ChangeAspect::MaterialParameters);
     const auto result = render();
-    Require(result.counters.pipeline_creation_count == 0 &&
-                result.counters.generated_material_draw_count == 1 &&
-                result.material_diagnostics.empty(),
+    Require(ReusedGeneratedPipeline(result),
         "place2d edit did not reuse the generated pipeline");
     return result;
   };
@@ -732,8 +757,8 @@ int main(int argc, char** argv) {
   generated_texture.pixels = {255, 128, 64, 255, 32, 192, 96, 255};
   world.UpdateTexture(generated_texture_handle, generated_texture);
   const auto texture_edited = render();
-  assert(texture_edited.counters.pipeline_creation_count == 0);
-  assert(texture_edited.counters.generated_material_draw_count == 1);
+  Require(ReusedGeneratedPipeline(texture_edited),
+      "editing texture pixels did not reuse the generated pipeline and shader module");
   assert(Near(CenterChannel(texture_edited, 0), 184));
   assert(Near(CenterChannel(texture_edited, 1), 69));
   assert(Near(CenterChannel(texture_edited, 2), 23));
@@ -758,10 +783,7 @@ int main(int argc, char** argv) {
   world.UpdateMaterial(standard_material_handle, standard_material,
       merlin::ChangeAspect::MaterialResources);
   const auto recovered = render();
-  Require(recovered.counters.generated_material_draw_count == 1 &&
-              recovered.counters.generated_material_fallback_count == 0 &&
-              recovered.counters.pipeline_creation_count == 0 &&
-              recovered.material_diagnostics.empty(),
+  Require(ReusedGeneratedPipeline(recovered),
       "rebinding the image did not recover the cached generated pipeline");
   Require(Near(CenterChannel(recovered, 0), 184) &&
               Near(CenterChannel(recovered, 1), 30) &&
