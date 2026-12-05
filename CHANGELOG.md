@@ -29,6 +29,10 @@ after its public API and release process are established.
   opaque-capture libraries. The backend binds reflected material parameters
   and textures, reuses pipelines after edits, and reports handwritten Forward
   fallback when a draw cannot use the registered material.
+- Metal Hydra builds can package an opt-in generated Standard Surface profile
+  for opaque materials with direct UV0 base color, metalness, roughness, and
+  normal maps. Hydra reports the reason for selecting handwritten Forward
+  when an input or image falls outside the profile.
 
 ### Fixed
 

@@ -65,6 +65,9 @@ elseif(TARGET Merlin::Metal)
     MERLIN_HYDRA2_ENABLE_METAL=1
   )
 endif()
+if(TARGET Merlin::Metal AND NOT TARGET Merlin::Vulkan)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/generated-material.cmake")
+endif()
 if(MERLIN_ENABLE_HGI_VULKAN_BRIDGE)
   target_compile_definitions(merlin-hydra2-runtime PRIVATE
     MERLIN_HYDRA2_ENABLE_HGI_VULKAN_BRIDGE=1
@@ -115,6 +118,9 @@ add_library(hdMerlin MODULE
   src/renderer_plugin.cpp
   "${_merlin_hydra_plugin_info}"
 )
+if(TARGET merlin-hydra2-materialx-artifacts)
+  add_dependencies(hdMerlin merlin-hydra2-materialx-artifacts)
+endif()
 merlin_target_defaults(hdMerlin)
 
 target_link_libraries(hdMerlin
@@ -160,6 +166,10 @@ install(TARGETS hdMerlin
 )
 install(FILES "${_merlin_hydra_plugin_info}"
   DESTINATION "${_merlin_hydra_install_dir}/resources")
+if(_merlin_hydra_material_libraries)
+  install(FILES ${_merlin_hydra_material_libraries}
+    DESTINATION "${_merlin_hydra_install_dir}/materialx")
+endif()
 if(TARGET Merlin::Vulkan)
   install(FILES ${MERLIN_SHADER_PACKAGE_FILES}
     DESTINATION
@@ -706,6 +716,9 @@ if(MERLIN_BUILD_TESTS)
         message(FATAL_ERROR "MERLIN_OPEN_CHESS_SET must name an existing USD stage")
       endif()
       list(APPEND _merlin_forward_fixtures chess)
+      if(TARGET merlin-hydra2-materialx-artifacts)
+        list(APPEND _merlin_forward_fixtures chess-generated)
+      endif()
     endif()
     foreach(_merlin_forward_mode IN LISTS _merlin_forward_modes)
       set(_merlin_forward_force_vulkan OFF)
@@ -723,6 +736,7 @@ if(MERLIN_BUILD_TESTS)
         set(_merlin_forward_navigation OFF)
         set(_merlin_forward_normals OFF)
         set(_merlin_forward_chess OFF)
+        set(_merlin_forward_chess_generated OFF)
         set(_merlin_forward_scene "")
         set(_merlin_forward_scene_views "")
         set(_merlin_forward_script "${CMAKE_CURRENT_SOURCE_DIR}/tests/forward_lighting_usdview_test.py")
@@ -745,11 +759,14 @@ if(MERLIN_BUILD_TESTS)
           set(_merlin_forward_script "${CMAKE_CURRENT_SOURCE_DIR}/tests/forward_scene_usdview_test.py")
           set(_merlin_forward_timeout 600)
         endif()
-        if(_merlin_forward_fixture STREQUAL "chess")
+        if(_merlin_forward_fixture MATCHES "^chess(-generated)?$")
           set(_merlin_forward_chess ON)
           set(_merlin_forward_scene "${MERLIN_OPEN_CHESS_SET}")
           set(_merlin_forward_script "${CMAKE_CURRENT_SOURCE_DIR}/tests/forward_chess_usdview_test.py")
           set(_merlin_forward_timeout 240)
+          if(_merlin_forward_fixture STREQUAL "chess-generated")
+            set(_merlin_forward_chess_generated ON)
+          endif()
         endif()
         add_test(
           NAME merlin-hydra2-forward-${_merlin_forward_fixture}-${_merlin_forward_mode}
@@ -772,6 +789,7 @@ if(MERLIN_BUILD_TESTS)
             "-DMERLIN_FORWARD_NAVIGATION_ONLY=${_merlin_forward_navigation}"
             "-DMERLIN_FORWARD_NORMALS_ONLY=${_merlin_forward_normals}"
             "-DMERLIN_FORWARD_CHESS_ONLY=${_merlin_forward_chess}"
+            "-DMERLIN_FORWARD_CHESS_GENERATED=${_merlin_forward_chess_generated}"
             "-DMERLIN_FORWARD_SCENE=${_merlin_forward_scene}"
             "-DMERLIN_FORWARD_SCENE_VIEWS=${_merlin_forward_scene_views}"
             "-DMERLIN_FORWARD_SCENE_VIEW_NAMES=${_merlin_forward_scene_view_names}"
@@ -782,6 +800,10 @@ if(MERLIN_BUILD_TESTS)
           LABELS "host-smoke;gpu;lighting;presentation"
           TIMEOUT ${_merlin_forward_timeout} RUN_SERIAL TRUE
           FIXTURES_SETUP merlin-forward-${_merlin_forward_fixture}-${_merlin_forward_mode})
+        if(_merlin_forward_chess_generated)
+          set_property(TEST merlin-hydra2-forward-${_merlin_forward_fixture}-${_merlin_forward_mode}
+            APPEND PROPERTY LABELS materialx)
+        endif()
       endforeach()
     endforeach()
     if(TARGET Merlin::Vulkan AND TARGET merlin-headless)
@@ -815,6 +837,8 @@ if(MERLIN_BUILD_TESTS)
           set(_merlin_forward_comparison_args --forward-${_merlin_forward_fixture}-only)
           if(_merlin_forward_fixture STREQUAL "scene")
             set(_merlin_forward_comparison_args ${_merlin_forward_scene_comparison_args})
+          elseif(_merlin_forward_fixture STREQUAL "chess-generated")
+            set(_merlin_forward_comparison_args --forward-chess-only)
           endif()
           add_test(
             NAME merlin-hydra2-forward-${_merlin_forward_fixture}-comparison
