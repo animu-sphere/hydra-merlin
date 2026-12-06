@@ -1133,6 +1133,11 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
         kSourceDependencyFingerprintSchema, source_dependencies,
         search_path, module.source_dependencies);
     CollectReflection(stage, *generator, module);
+    if (surface && std::ranges::any_of(module.inputs, [](const auto& input) {
+          return input.variable == "texcoord_0";
+        })) {
+      module.source.insert(0, "#define MERLIN_MATERIAL_INPUT_TEXCOORD_0 1\n");
+    }
     if (const auto error = PopulateLogicalModule(module)) {
       // Detected against reflected interface, not against a document element:
       // the renderable is the most specific element that can be named, and no

@@ -49,6 +49,9 @@ endif()
 
 set(usdview_timeout 50)
 set(forward_motion_environment)
+if(MERLIN_GLTF_PBR_ONLY)
+  list(APPEND forward_motion_environment "MERLIN_HYDRA2_GENERATED_MATERIALX=1")
+endif()
 if(MERLIN_SUBDIVISION_FIXTURE)
   set(usdview_timeout 110)
   list(APPEND forward_motion_environment
@@ -112,6 +115,13 @@ endif()
 if(NOT EXISTS "${host_trace}")
   message(FATAL_ERROR
     "usdview did not produce the requested host Chrome trace")
+endif()
+if(MERLIN_GLTF_PBR_ONLY)
+  if(NOT usdview_error MATCHES
+      "code=hydra.material.gltf-pbr-fallback[^\n]+unsupported gltf_pbr input clearcoat[^\n]+recovery=UsdPreviewSurface")
+    message(FATAL_ERROR "usdview did not report the glTF PBR fallback reason:\n${usdview_error}")
+  endif()
+  return()
 endif()
 if(MERLIN_SUBDIVISION_FIXTURE AND MERLIN_FORCE_HGI_VULKAN)
   file(STRINGS "${marker}" subdivision_transfer REGEX "hgi_transfer_mode=gpu-copy")

@@ -72,9 +72,23 @@
 #include <merlin/metal/backend.hpp>
 #endif
 #ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
-#include "layout.hpp"
-#include "logical.hpp"
+#include "gltf_pbr/layout.hpp"
+#include "gltf_pbr/logical.hpp"
+#include "packaged/layout.hpp"
+#include "packaged/logical.hpp"
 #include <merlin/core/identity.hpp>
+#ifdef _WIN32
+// The Windows SDK defines interface as a macro, which collides with Hd's token.
+#pragma push_macro("interface")
+#undef interface
+#endif
+#include <pxr/imaging/hd/materialConnectionSchema.h>
+#include <pxr/imaging/hd/materialNodeParameterSchema.h>
+#include <pxr/imaging/hd/materialNodeSchema.h>
+#include <pxr/imaging/hd/materialSchema.h>
+#ifdef _WIN32
+#pragma pop_macro("interface")
+#endif
 #endif
 
 #ifdef _WIN32
@@ -478,26 +492,23 @@ public:
 
   SceneIndexPrimvarSources GetPrimvarSources(const SdfPath& path,
       const TfToken& name) const {
-    HdSceneIndexBaseRefPtr scene_index;
-    {
-      std::scoped_lock lock(mutex_);
-      scene_index = scene_index_;
-    }
-    if (!scene_index) {
-      return {};
-    }
-    const auto prim = scene_index->GetPrim(path);
-    if (!prim) {
-      return {};
-    }
     const auto primvar =
-        HdPrimvarsSchema::GetFromParent(prim.dataSource).GetPrimvar(name);
+        HdPrimvarsSchema::GetFromParent(GetPrimDataSource(path)).GetPrimvar(name);
     if (!primvar) {
       return {};
     }
     return {primvar.IsIndexed() ? primvar.GetIndexedPrimvarValue()
                                 : primvar.GetPrimvarValue(),
         primvar.GetIndices()};
+  }
+
+  HdContainerDataSourceHandle GetPrimDataSource(const SdfPath& path) const {
+    HdSceneIndexBaseRefPtr scene_index;
+    {
+      std::scoped_lock lock(mutex_);
+      scene_index = scene_index_;
+    }
+    return scene_index ? scene_index->GetPrim(path).dataSource : nullptr;
   }
 
   std::optional<HdDataSourceLocatorSet> Consume(const SdfPath& path) {
@@ -1237,6 +1248,7 @@ struct ParsedMaterial {
   ImageInput emissive;
   ImageInput opacity;
   bool flip_texture_rows{};
+  bool preview_surface{};
   std::vector<std::string> materialx_unsupported_inputs;
 };
 
@@ -1289,6 +1301,95 @@ bool MaterialFeaturesEqual(const merlin::MaterialDescriptor& lhs,
 }
 
 #ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+std::string BindGltfPbrMaterial(const HdContainerDataSourceHandle& prim,
+    ParsedMaterial& parsed) {
+  const auto network = HdMaterialSchema::GetFromParent(prim)
+                           .GetMaterialNetwork(TfToken("mtlx"));
+  const auto surface = network.GetTerminals().Get(HdMaterialTerminalTokens->surface);
+  const auto upstream = surface.GetUpstreamNodePath();
+  if (!upstream) {
+    return {};
+  }
+  const auto node = network.GetNodes().Get(upstream->GetTypedValue(0.0F));
+  const auto identifier = node.GetNodeIdentifier();
+  if (!identifier || identifier->GetTypedValue(0.0F) !=
+          TfToken("ND_gltf_pbr_surfaceshader")) {
+    return {};
+  }
+
+  const auto connections = node.GetInputConnections();
+  for (const auto& name : connections.GetNames()) {
+    if (connections.Get(name).GetNumElements() != 0U) {
+      return "connected gltf_pbr input " + name.GetString();
+    }
+  }
+
+  merlin::Vec4 base_color{1.0F, 1.0F, 1.0F, 1.0F};
+  float metallic = 1.0F;
+  float roughness = 1.0F;
+  const auto unit_factor = [](float value) { return value >= 0.0F && value <= 1.0F; };
+  const auto parameters = node.GetParameters();
+  for (const auto& name : parameters.GetNames()) {
+    const auto source = parameters.Get(name).GetValue();
+    if (!source) {
+      return "missing value for gltf_pbr input " + name.GetString();
+    }
+    const VtValue value = source->GetValue(0.0F);
+    bool supported = false;
+    if (name == TfToken("base_color")) {
+      supported = ReadColor(value, base_color) && unit_factor(base_color.x) &&
+          unit_factor(base_color.y) && unit_factor(base_color.z) && base_color.w == 1.0F;
+    } else if (name == TfToken("metallic")) {
+      supported = ReadScalar(value, metallic) && unit_factor(metallic);
+    } else if (name == TfToken("roughness")) {
+      supported = ReadScalar(value, roughness) && unit_factor(roughness);
+    } else if (name == TfToken("alpha_mode")) {
+      supported = value.IsHolding<int>() && value.UncheckedGet<int>() == 0;
+    } else if (name == TfToken("emissive")) {
+      merlin::Vec4 color{};
+      supported = ReadColor(value, color) && color.x == 0.0F && color.y == 0.0F && color.z == 0.0F;
+    }
+    if (!supported) {
+      return "unsupported gltf_pbr input " + name.GetString();
+    }
+  }
+
+  // Retain the Preview values and bindings for target failures. This profile
+  // shares Forward's coverage and emission policy with the fallback material.
+  const auto& fallback = parsed.material;
+  const auto& emission = fallback.parameters.emissive_radiance;
+  if (!parsed.preview_surface || !parsed.diagnostic.empty() ||
+      fallback.alpha_mode != merlin::AlphaMode::Opaque || parsed.opacity.texture ||
+      parsed.emissive.texture || emission.x != 0.0F || emission.y != 0.0F || emission.z != 0.0F ||
+      merlin::HasMaterialFeature(fallback.features, merlin::MaterialFeature::VertexColor)) {
+    return "gltf_pbr factors require an opaque Preview fallback with constant coverage and no emission";
+  }
+
+  namespace gltf = merlin::materialx::gltf_pbr;
+  static const auto module = gltf::Module();
+  static const auto defaults = gltf::ParameterDefaults();
+  auto& material = parsed.material;
+  material.module = module;
+  material.generated_parameters = defaults;
+  for (auto& entry : material.generated_parameters.entries) {
+    if (entry.name == "base_color") {
+      entry.values.front() = merlin::Vec3{base_color.x, base_color.y, base_color.z};
+    } else if (entry.name == "metallic") {
+      entry.values.front() = metallic;
+    } else if (entry.name == "roughness") {
+      entry.values.front() = roughness;
+    }
+  }
+  std::string record = defaults.key;
+  for (float value : {base_color.x, base_color.y, base_color.z, metallic, roughness}) {
+    merlin::AppendIdentityField(record, "value",
+        std::to_string(std::bit_cast<std::uint32_t>(value)));
+  }
+  material.generated_parameters.key = merlin::MakeIdentity(record);
+  material.generated_resources.key = module.key;
+  return {};
+}
+
 std::string GeneratedMaterialRejection(const ParsedMaterial& parsed) {
   if (!parsed.diagnostic.empty()) {
     return parsed.diagnostic;
@@ -1948,6 +2049,7 @@ ParsedMaterial ParseMaterialResource(const SdfPath& path,
     return result;
   }
 
+  result.preview_surface = true;
   if (const auto* value = FindParameter(*surface, "diffuseColor")) {
     (void)ReadColor(*value, result.material.parameters.base_color);
   }
@@ -2217,6 +2319,10 @@ public:
     render_settings_ =
         world_.CreateRenderSettings(render_settings_descriptor_);
   }
+
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+  bool GeneratedMaterialsRequested() const { return generated_material_requested_; }
+#endif
 
   void SetCameraFrontFaceWinding(merlin::FrontFaceWinding winding) {
     std::scoped_lock lock(mutex_);
@@ -2917,6 +3023,11 @@ public:
         artifact.fragment = PluginDirectory() / "materialx" / "forward.spv";
         merlin::materialx::packaged::SetVulkanLayout(artifact);
         factory_options.renderer.generated_material_artifacts.push_back(std::move(artifact));
+        merlin::vulkan::GeneratedMaterialArtifact gltf;
+        gltf.module_key = merlin::materialx::gltf_pbr::kModuleKey;
+        gltf.fragment = PluginDirectory() / "materialx" / "gltf-pbr-forward.spv";
+        merlin::materialx::gltf_pbr::SetVulkanLayout(gltf);
+        factory_options.renderer.generated_material_artifacts.push_back(std::move(gltf));
         factory_options.renderer.descriptor_backend =
             merlin::vulkan::DescriptorBackendRequest::Conventional;
       }
@@ -2964,6 +3075,12 @@ public:
         artifact.opaque_capture_library = directory / "opaque.metallib";
         merlin::materialx::packaged::SetMetalLayout(artifact);
         backend_options.generated_material_artifacts.push_back(std::move(artifact));
+        merlin::metal::GeneratedMaterialArtifact gltf;
+        gltf.module_key = merlin::materialx::gltf_pbr::kModuleKey;
+        gltf.forward_library = directory / "gltf-pbr-forward.metallib";
+        gltf.opaque_capture_library = directory / "gltf-pbr-opaque.metallib";
+        merlin::materialx::gltf_pbr::SetMetalLayout(gltf);
+        backend_options.generated_material_artifacts.push_back(std::move(gltf));
       }
 #endif
       if (const auto capacity =
@@ -4096,8 +4213,9 @@ private:
 
 class HdMerlinMaterial final : public HdMaterial {
 public:
-  HdMerlinMaterial(const SdfPath& id, std::shared_ptr<SceneBridge> bridge)
-      : HdMaterial(id), bridge_(std::move(bridge)) {
+  HdMerlinMaterial(const SdfPath& id, std::shared_ptr<SceneBridge> bridge,
+      const HydraDirtyTracker& dirty_tracker)
+      : HdMaterial(id), bridge_(std::move(bridge)), dirty_tracker_(dirty_tracker) {
   }
 
   ~HdMerlinMaterial() override {
@@ -4115,6 +4233,16 @@ public:
           1, std::memory_order_relaxed);
       auto parsed =
           ParseMaterialResource(GetId(), delegate->GetMaterialResource(GetId()));
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+      if (bridge_->GeneratedMaterialsRequested()) {
+        auto rejection = BindGltfPbrMaterial(dirty_tracker_.GetPrimDataSource(GetId()), parsed);
+        if (!rejection.empty()) {
+          ReportHydraDiagnostic("hydra.material.gltf-pbr-fallback", GetId(),
+              std::move(rejection), merlin::DiagnosticDisposition::Fallback,
+              parsed.preview_surface ? "UsdPreviewSurface" : "existing-material-policy");
+        }
+      }
+#endif
       if (!parsed.diagnostic.empty()) {
         ReportHydraDiagnostic(
             "hydra.material.translation", GetId(), parsed.diagnostic,
@@ -4144,6 +4272,7 @@ public:
 
 private:
   std::shared_ptr<SceneBridge> bridge_;
+  [[maybe_unused]] const HydraDirtyTracker& dirty_tracker_;
 };
 
 const char* ApplyForwardLightColorTemperature(HdSceneDelegate* delegate,
@@ -6779,7 +6908,7 @@ HdSprim* HdMerlinRenderDelegate::CreateSprim(const TfToken& type_id,
     return new HdMerlinCamera(sprim_id, impl_->bridge);
   }
   if (type_id == HdPrimTypeTokens->material) {
-    return new HdMerlinMaterial(sprim_id, impl_->bridge);
+    return new HdMerlinMaterial(sprim_id, impl_->bridge, impl_->dirty_tracker);
   }
   if (type_id == HdPrimTypeTokens->distantLight) {
     return new HdMerlinDirectLight(sprim_id, impl_->bridge, merlin::LightType::Directional);
@@ -6806,7 +6935,7 @@ HdSprim* HdMerlinRenderDelegate::CreateFallbackSprim(const TfToken& type_id) {
   }
   if (type_id == HdPrimTypeTokens->material) {
     return new HdMerlinMaterial(SdfPath("/__merlinFallbackMaterial"),
-        impl_->bridge);
+        impl_->bridge, impl_->dirty_tracker);
   }
   if (type_id == HdPrimTypeTokens->distantLight) {
     return new HdMerlinDirectLight(SdfPath("/__merlinFallbackLight"),
