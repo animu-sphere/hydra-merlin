@@ -851,32 +851,45 @@ std::string PruneUnusedSurfaceInputs(
   return source;
 }
 
+bool HasAuthoredConnection(const mx::Input& input) {
+  return input.hasNodeName() || input.hasNodeGraphString() ||
+         input.hasOutputString() || input.hasInterfaceName();
+}
+
 bool IsDeclaredDefault(const mx::Input& input, const mx::InputPtr& declaration) {
-  if (!declaration || input.hasNodeName() || input.hasNodeGraphString() ||
-      input.hasOutputString() || input.hasInterfaceName() || input.hasColorSpace()) {
+  if (!declaration || HasAuthoredConnection(input) || input.hasColorSpace() ||
+      input.hasUnit() || input.hasUnitType()) {
     return false;
   }
   const auto value = input.getValue();
   return value && value->isEqual(declaration->getValue());
 }
 
+bool IsEmptyDisplacement(const mx::Input& input) {
+  return input.getName() == "displacementshader" &&
+         input.getType() == "displacementshader" && input.hasValueString() &&
+         input.getValueString().empty() && !HasAuthoredConnection(input);
+}
+
 std::optional<LogicalModuleError> ValidateSurfaceInputs(
     const mx::NodePtr& node, const SurfaceInputs& surface,
     const mx::DocumentPtr& library) {
   const auto supported = surface.names();
-  // glTF exporters and OpenPBR editors can author values that merely restate
-  // the stock node defaults. Leave inactive lobes outside the generated slice.
-  const auto definition = surface.node_definition.empty() ? nullptr : node->getNodeDef();
-  if (!surface.node_definition.empty() &&
-      (!definition || definition->getDocument() != library ||
-          definition->getName() != surface.node_definition)) {
+  const auto definition = node->getNodeDef();
+  const bool stock_definition = definition && definition->getDocument() == library &&
+      (surface.node_definition.empty()
+          ? definition->getName() == "ND_standard_surface_surfaceshader" ||
+                definition->getName() == "ND_standard_surface_surfaceshader_100"
+          : definition->getName() == surface.node_definition);
+  if (!surface.node_definition.empty() && !stock_definition) {
     return LogicalModuleError{DiagnosticCode::UnsupportedRenderable, {},
         "Generated " + node->getCategory() + " requires the MaterialX library nodedef '" +
             std::string(surface.node_definition) + "'"};
   }
+  // Accept equivalent literals on omitted inputs only for stock declarations.
   for (const auto& input : node->getInputs()) {
     if (std::ranges::find(supported, input->getName()) == supported.end() &&
-        (!definition || !IsDeclaredDefault(*input,
+        (!stock_definition || !IsDeclaredDefault(*input,
                             definition->getActiveInput(input->getName())))) {
       return LogicalModuleError{
           DiagnosticCode::UnsupportedInput, input->getName(),
@@ -997,7 +1010,7 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
         material && material->getType() == "material" &&
         material->getCategory() == "surfacematerial") {
       for (const auto& input : material->getInputs()) {
-        if (input->getName() != "surfaceshader") {
+        if (input->getName() != "surfaceshader" && !IsEmptyDisplacement(*input)) {
           AddError(result, DiagnosticCode::UnsupportedInput, material->getNamePath(),
               "Generated surfacematerial accepts only a surface connection",
               material->getCategory(), input->getName());

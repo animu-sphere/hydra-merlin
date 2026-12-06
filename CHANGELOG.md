@@ -39,6 +39,10 @@ after its public API and release process are established.
 
 ### Fixed
 
+- The MaterialX compiler accepts explicit Standard Surface library defaults
+  and empty `surfacematerial` displacement slots in the opaque generated
+  subset. Connected displacement and unsupported non-default inputs retain
+  structured diagnostics.
 - Vulkan Forward uses the handwritten material for draws that lack the UV0
   required by a generated material and reports the missing input. Draws with
   UV0 can use the same material's generated pipeline in the same frame.
