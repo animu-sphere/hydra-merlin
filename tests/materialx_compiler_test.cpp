@@ -71,6 +71,83 @@ bool HasDependency(
   return false;
 }
 
+void VerifyOpaqueSurfaceDefaults(const char* data_root) {
+  using merlin::materialx::DiagnosticCode;
+  merlin::materialx::CompileOptions options;
+  options.library_search_paths.emplace_back(data_root);
+  const auto compile = [&](std::string_view category, std::string_view surface_inputs,
+                           std::string_view material_inputs = {},
+                           std::string_view upstream = {}) {
+    std::string document = R"(<materialx version="1.39" colorspace="lin_rec709">)";
+    document += upstream;
+    document += '<';
+    document += category;
+    document += R"( name="surface" type="surfaceshader">)";
+    document += surface_inputs;
+    document += "</";
+    document += category;
+    document += R"(><surfacematerial name="material" type="material">
+        <input name="surfaceshader" type="surfaceshader" nodename="surface" />)";
+    document += material_inputs;
+    document += "</surfacematerial></materialx>";
+    return merlin::materialx::CompileMaterialFunction(document, options);
+  };
+
+  struct SurfaceCase {
+    std::string_view category;
+    std::string_view explicit_defaults;
+  };
+  for (const auto& [category, explicit_defaults] : {
+           SurfaceCase{"standard_surface", R"(
+             <input name="base" type="float" value="1" />
+             <input name="base_color" type="color3" value="0.8, 0.8, 0.8" />
+             <input name="specular" type="float" value="1.0" />
+             <input name="coat" type="float" value="0.0" />
+             <input name="opacity" type="color3" value="1, 1, 1" />)"},
+           SurfaceCase{"gltf_pbr", R"(
+             <input name="metallic" type="float" value="1.0" />
+             <input name="alpha_mode" type="integer" value="0" />
+             <input name="occlusion" type="float" value="1.0" />)"},
+           SurfaceCase{"open_pbr_surface", R"(
+             <input name="base_weight" type="float" value="1" />
+             <input name="coat_weight" type="float" value="0" />
+             <input name="geometry_opacity" type="float" value="1" />)"}}) {
+    const auto implicit = compile(category, {});
+    const auto authored = compile(category, explicit_defaults);
+    const auto empty_displacement = compile(category, explicit_defaults,
+        R"(<input name="displacementshader" type="displacementshader" value="" />)");
+    assert(implicit && implicit.diagnostics.empty());
+    for (const auto* candidate : {&authored, &empty_displacement}) {
+      assert(*candidate && candidate->diagnostics.empty());
+      assert(candidate->module->source == implicit.module->source);
+      assert(candidate->module->module_key == implicit.module->module_key);
+      assert(candidate->module->instance_key == implicit.module->instance_key);
+      assert(candidate->module->resource_key == implicit.module->resource_key);
+    }
+  }
+
+  const auto connected_displacement = compile("open_pbr_surface", {},
+      R"(<input name="displacementshader" type="displacementshader" nodename="height" />)",
+      R"(<displacement name="height" type="displacementshader">
+           <input name="displacement" type="float" value="0.1" />
+         </displacement>)");
+  assert(!connected_displacement);
+  const auto& displacement = FindDiagnostic(connected_displacement, DiagnosticCode::UnsupportedInput);
+  assert(displacement.element_path == "material" && displacement.node_category == "surfacematerial" &&
+      displacement.input_name == "displacementshader");
+
+  const auto connected_specular = compile("standard_surface",
+      R"(<input name="specular" type="float" nodename="weight" />)", {},
+      R"(<constant name="weight" type="float"><input name="value" type="float" value="1" /></constant>)");
+  assert(!connected_specular);
+  assert(FindDiagnostic(connected_specular, DiagnosticCode::UnsupportedInput).input_name == "specular");
+
+  const auto non_default_occlusion = compile("gltf_pbr",
+      R"(<input name="occlusion" type="float" value="0" />)");
+  assert(!non_default_occlusion);
+  assert(FindDiagnostic(non_default_occlusion, DiagnosticCode::UnsupportedInput).input_name == "occlusion");
+}
+
 void VerifyPbrSurface(const char* document_path, const char* output_path,
     const char* data_root, std::string_view category,
     std::string_view unsupported_default, std::string_view unsupported_edit,
@@ -204,6 +281,7 @@ void VerifyNormalMap(const char* document_path, const char* output_path,
 
 int main(int argc, char** argv) {
   assert(argc == 12);
+  VerifyOpaqueSurfaceDefaults(argv[2]);
   VerifyPbrSurface(argv[6], argv[7], argv[2], "gltf_pbr",
       "value=\"0\"", "value=\"1\"", "alpha_mode", 2);
   VerifyPbrSurface(argv[8], argv[9], argv[2], "open_pbr_surface",

@@ -205,10 +205,13 @@ base weight, where present, multiplies the evaluated base color.
 | `gltf_pbr` | Implicit 1 | `base_color` | `metallic` | `roughness` | `normal` |
 | `open_pbr_surface` | `base_weight` | `base_color` | `base_metalness` | `specular_roughness` | `geometry_normal` |
 
-For glTF PBR and OpenPBR, an authored literal matching the standard library
-default can restate an input outside the subset. Connections and non-default
-values on those inputs report an unsupported-input diagnostic. A host can
-apply the diagnosed fallback using the existing material policy.
+An authored literal on a stock surface may restate its standard-library
+default for an input outside the subset. The compiler uses the default from
+the resolved library nodedef, including the Standard Surface version selected
+by the document. An empty `displacementshader` slot on `surfacematerial` is
+equivalent to an omitted slot. Connected displacement and connections or
+non-default values on surface inputs outside the subset report an
+unsupported-input diagnostic that the host can route to its fallback.
 
 `convert` may be supported as an implementation helper without expanding the
 public coverage claim. A surface normal input accepts an already constructed
