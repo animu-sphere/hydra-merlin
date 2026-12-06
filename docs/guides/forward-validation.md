@@ -140,6 +140,31 @@ visibility increases smoothly across that band. Camera depth, primId and
 instanceId must remain exactly equal across shadow enable, caster motion and
 light rotation.
 
+## glTF PBR host gate
+
+Run the installed-plugin check with a Hydra build that packages the
+[generated MaterialX profiles](build-and-install.md#generated-materialx-for-hydra).
+
+```sh
+ctest --test-dir build/vulkan-hydra -C Release \
+  -R '^merlin-hydra2-usdview-gltf-pbr$' --output-on-failure
+```
+
+The self-contained fixture checks generated selection, the UV0 row direction,
+packed channels, normal perturbation, and pipeline reuse across factor and
+file-input edits. A missing normal image must select Preview and emit its
+diagnostic. Restoring the binding must reproduce the original image. CTest
+stages the installed plugin and writes the captures and per-frame telemetry to
+`adapters/merlin-hydra2/usdview-gltf-pbr-install` in the build tree.
+
+For a glTF file-format smoke, make the installed Merlin plugin and the
+[glTF file-format plugin](../../formations/gltf-host-session/README.md)
+discoverable in the same OpenUSD runtime. Set
+`MERLIN_HYDRA2_GENERATED_MATERIALX=1` and use a sample in the opaque profile,
+such as Khronos's `Avocado.gltf`. The
+[`gltf_pbr_usdview_test.py` callback](../../adapters/merlin-hydra2/tests/gltf_pbr_usdview_test.py)
+also accepts a `.gltf` stage and checks generated draw counts and coverage.
+
 ## Vulkan host gates
 
 Run the focused lighting fixtures in a Vulkan/Hydra build with testusdview

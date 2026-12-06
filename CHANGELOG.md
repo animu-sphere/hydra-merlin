@@ -36,6 +36,10 @@ after its public API and release process are established.
   Surface profile for opaque materials with direct UV0 base color, metalness,
   roughness, and normal maps. Hydra reports the reason for selecting
   handwritten Forward when an input or image falls outside the profile.
+- The opt-in Hydra glTF PBR profile evaluates opaque UV0 base-color images,
+  linear packed roughness and metallic channels, and tangent-space normal
+  maps. Factor and texture edits reuse the generated pipeline. A missing
+  image selects UsdPreviewSurface until the image binding is restored.
 
 ### Fixed
 
