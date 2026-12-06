@@ -11,6 +11,45 @@ Legend: ✅ done
 
 ---
 
+## Standard Surface texture graphs and Look assignments — 2026-12-07
+
+MaterialX 1.39.6 generated the original Greysphere Calibration on its own
+and when selected from the Wood and Brass Look documents via XInclude. The
+original Wood and Brass materials reached the unsupported `specular` input.
+Probe copies with specular weight and anisotropy omitted then reported the
+authored `coat` input as unsupported.
+Explicit selection generated `M_Chessboard` and `M_Bishop_B` with distinct
+image bindings after pruning the inputs of their disabled subsurface lobes.
+`M_King_W` reported its active subsurface lobe as unsupported.
+
+All 72 Core + Metal Release tests passed on Apple M3 with macOS 15.7.9,
+Xcode 16.4, and Slang 2026.8. The calibration and reduced Wood graphs matched
+SPIR-V and Metal reflection, including the composed Metal Forward and opaque
+capture bindings. Slang also compiled Vulkan Forward SPIR-V for both fixtures,
+the original calibration material, and the two selected Chess Set materials.
+The three original materials also compiled to Metal Forward and opaque
+capture with matching material bindings between the passes.
+The native Metal images matched handwritten Forward within 2/255 per channel,
+with exact depth and picking IDs. Changing the calibration sampler or Wood
+tiling reused the pipeline and library. Restoring the inputs reproduced the
+original image exactly.
+
+The two fixture generations took 39.8 and 40.6 ms in the native harness.
+Standalone Slang targets took 0.29–0.31 s and Metal Forward and opaque capture
+took 0.63–0.71 s in the parallel CTest run. Metal 64 × 64 frames with color,
+depth and picking readback took 1.15 and 1.24 ms on first use, including scene
+work. The medians over nine warm frames were 0.47 and 0.36 ms, with GPU times
+of 0.062 and 0.060 ms. Native Vulkan execution requires a Vulkan 1.4 loader.
+The loader on this host reports 1.3.236.
+
+OpenUSD 26.08 collapsed the original Wood, Brass and Chess Set `geom`-only
+Looks to a direct binding. Temporary copies with explicit collection bindings
+resolved the expected materials per mesh and left the unassigned probe mesh
+unbound. All nine selected Hydra tests passed. The installed USD Open Chess
+Set on Metal matched all 87 handwritten and 92 generated capture pairs
+exactly between Tier 0 and HgiMetal GPU copy.
+[Forward validation](../guides/forward-validation.md#standard-surface-texture-graphs-and-look-bindings)
+
 ## BoomBox in generated Forward — 2026-12-07
 
 The original MaterialX BoomBox and glTF Default documents generate Slang with

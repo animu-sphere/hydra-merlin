@@ -16,6 +16,9 @@ after its public API and release process are established.
 - MaterialXGenSlang evaluates Standard Surface image UV placement through
   `place2d`, including both transform orders. Editing placement values reuses
   the generated module and its Vulkan Forward pipeline.
+- The Standard Surface compiler accepts stock color and float `tiledimage`
+  nodes. The calibration and reduced Wood fixtures check target reflection,
+  clamped and repeated sampling, and pipeline reuse on native Metal.
 - MaterialXGenSlang evaluates the opaque metallic-roughness subset of glTF PBR
   and OpenPBR, including channel extraction for packed textures. Registered
   Vulkan Forward modules use the evaluated metalness and roughness with the
@@ -23,7 +26,7 @@ after its public API and release process are established.
 - Generated MaterialX surfaces accept a direct `normalmap` with scalar or
   per-axis scale. Vulkan Forward supplies the shared world-space tangent frame
   and keeps the base shading normal when a fragment has no usable frame.
-- GPU-free validation compiles the four generated MaterialX surface fixtures
+- GPU-free validation compiles the generated MaterialX surface fixtures
   into Metal Forward and opaque capture shaders and checks their reflected
   bindings. The Vulkan image gate reports MaterialX generation, first-use and
   warm timings and verifies reuse of generated pipelines and shader modules
@@ -46,6 +49,9 @@ after its public API and release process are established.
 
 ### Fixed
 
+- The MaterialX artifact generator resolves relative XIncludes from the
+  input document's directory. An explicitly selected Chess Set material can
+  compile when its unsupported subsurface lobe has zero weight.
 - The MaterialX compiler accepts explicit Standard Surface library defaults
   and empty `surfacematerial` displacement slots in the opaque generated
   subset. Connected displacement and unsupported non-default inputs retain

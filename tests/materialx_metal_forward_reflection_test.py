@@ -70,7 +70,7 @@ def verify_pass(path, material, capture):
 
 
 SURFACES = ("standard-surface", "gltf-pbr", "open-pbr", "standard-surface-normalmap",
-            "gltf-pbr-boombox-profile")
+            "gltf-pbr-boombox-profile", "standard-surface-calibration", "standard-surface-wood")
 
 
 def verify_surface(root, surface):

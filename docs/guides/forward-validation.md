@@ -87,7 +87,7 @@ AOVs and zero shader module cache misses or pipeline creations. Use `-V` to
 show the timings. To retain the full timing output in JUnit, pass
 `--output-junit materialx.xml --test-output-size-passed 4096`.
 
-The GPU-free Metal compilation gate composes the same four generated graphs
+The GPU-free Metal compilation gate composes the generated surface fixtures
 into the Metal Forward fragment and opaque capture pass. The reflection check
 matches parameter offsets and texture/sampler bindings against the standalone
 Metal-target artifacts and verifies the renderer bindings and attachment types
@@ -101,7 +101,7 @@ reflection, Apple Metal library compilation, and native image gates:
 ctest --test-dir build/metal -C Release -L materialx --output-on-failure
 ```
 
-`merlin-metal-generated-material` compares all four fixtures with handwritten
+`merlin-metal-generated-material` compares the native fixtures with handwritten
 Forward on the device. It checks sRGB albedo, linear packed channels, tangent
 frames, recovery from a missing texture or UV0, and refraction through a
 handwritten draw over a generated backdrop. It requires exact depth and IDs,
@@ -139,6 +139,42 @@ camera checks that the shadow edge stays within a narrow band and that
 visibility increases smoothly across that band. Camera depth, primId and
 instanceId must remain exactly equal across shadow enable, caster motion and
 light rotation.
+
+## Standard Surface texture graphs and Look bindings
+
+The MaterialX tests compile the calibration and reduced Wood graphs to SPIR-V
+and Metal and compare their reflected layouts. If the configured MaterialX
+data root includes `resources/Materials/Examples/StandardSurface`, the same
+compiler test checks the original Greysphere Calibration, Wood and Brass Looks,
+and selected Chess Set materials. With a multi-material document, pass an
+explicit material name to the generator. The CLI searches the document's
+directory for relative XIncludes. An SDK caller compiling XML text can set
+`CompileOptions::document_directory` for the same behavior.
+
+The calibration graph uses `place2d` and a clamped sRGB image. The reduced Wood
+graph selects the color and roughness through distinct nodegraph outputs and
+uses the stock `tiledimage` nodes at 4× UV tiling. Native Metal checks the
+expected texel against handwritten Forward with sRGB color and linear
+roughness, including sampler and tiling edits, exact image restoration, and
+pipeline reuse. The native caller supplies the sampler address mode and texture
+format when it binds each resource.
+
+Run the USD composition check and the installed Open Chess Set regression on a
+Hydra build with `usdMtlx` available. Configure the Chess Set stage as described
+in [Open Chess Set](#open-chess-set).
+
+```sh
+ctest --test-dir build/metal-hydra -C Release -V \
+  -R '^merlin-hydra2-(materialx-look|forward-chess)'
+```
+
+The Look check uses a small two-mesh fixture with XIncludes and collection
+bindings. With `MERLIN_HYDRA2_MATERIALX_DATA_ROOT` pointing to the source tree,
+it also inspects the original Wood, Brass, and Chess Set Look composition and
+checks corresponding bindings on temporary copies with explicit collections.
+OpenUSD 26.08 composes the original `geom`-only Looks as a single direct
+binding. The installed USD Open Chess Set gate exercises its authored
+per-mesh bindings, generated draws, fallback reasons and recovery.
 
 ## glTF PBR host gate
 

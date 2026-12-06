@@ -396,7 +396,7 @@ void VerifyModuleAgainstTargets(const merlin::MaterialModule& module,
 } // namespace
 
 int main(int argc, char** argv) {
-  assert(argc == 20);
+  assert(argc == 26);
   const auto* prototype_document = argv[1];
   const auto* standard_surface_document = argv[2];
   const auto* data_root = argv[3];
@@ -463,7 +463,7 @@ int main(int argc, char** argv) {
       ReadTargetReflection(argv[6], "spirv"),
       ReadTargetReflection(argv[7], "metal"));
   for (int argument = 8; argument < argc; argument += 3) {
-    const auto surface = Compile(argv[argument], data_root, "material",
+    const auto surface = Compile(argv[argument], data_root, {},
         std::filesystem::path(argv[argument]).filename().string());
     VerifyModuleAgainstTargets(surface.module->logical_module,
         ReadTargetReflection(argv[argument + 1], "spirv"),
