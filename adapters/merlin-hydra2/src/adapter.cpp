@@ -74,6 +74,8 @@
 #ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
 #include "gltf_pbr/layout.hpp"
 #include "gltf_pbr/logical.hpp"
+#include "gltf_pbr_textured/layout.hpp"
+#include "gltf_pbr_textured/logical.hpp"
 #include "packaged/layout.hpp"
 #include "packaged/logical.hpp"
 #include <merlin/core/identity.hpp>
@@ -1250,6 +1252,11 @@ struct ParsedMaterial {
   bool flip_texture_rows{};
   bool preview_surface{};
   std::vector<std::string> materialx_unsupported_inputs;
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+  static constexpr std::array gltf_texture_names{
+      "albedo_file", "metallic_roughness_file", "normal_texture_file"};
+  std::array<ImageInput, gltf_texture_names.size()> gltf_textures;
+#endif
 };
 
 bool MaterialParametersEqual(const merlin::MaterialParameterBlock& lhs,
@@ -1301,95 +1308,6 @@ bool MaterialFeaturesEqual(const merlin::MaterialDescriptor& lhs,
 }
 
 #ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
-std::string BindGltfPbrMaterial(const HdContainerDataSourceHandle& prim,
-    ParsedMaterial& parsed) {
-  const auto network = HdMaterialSchema::GetFromParent(prim)
-                           .GetMaterialNetwork(TfToken("mtlx"));
-  const auto surface = network.GetTerminals().Get(HdMaterialTerminalTokens->surface);
-  const auto upstream = surface.GetUpstreamNodePath();
-  if (!upstream) {
-    return {};
-  }
-  const auto node = network.GetNodes().Get(upstream->GetTypedValue(0.0F));
-  const auto identifier = node.GetNodeIdentifier();
-  if (!identifier || identifier->GetTypedValue(0.0F) !=
-          TfToken("ND_gltf_pbr_surfaceshader")) {
-    return {};
-  }
-
-  const auto connections = node.GetInputConnections();
-  for (const auto& name : connections.GetNames()) {
-    if (connections.Get(name).GetNumElements() != 0U) {
-      return "connected gltf_pbr input " + name.GetString();
-    }
-  }
-
-  merlin::Vec4 base_color{1.0F, 1.0F, 1.0F, 1.0F};
-  float metallic = 1.0F;
-  float roughness = 1.0F;
-  const auto unit_factor = [](float value) { return value >= 0.0F && value <= 1.0F; };
-  const auto parameters = node.GetParameters();
-  for (const auto& name : parameters.GetNames()) {
-    const auto source = parameters.Get(name).GetValue();
-    if (!source) {
-      return "missing value for gltf_pbr input " + name.GetString();
-    }
-    const VtValue value = source->GetValue(0.0F);
-    bool supported = false;
-    if (name == TfToken("base_color")) {
-      supported = ReadColor(value, base_color) && unit_factor(base_color.x) &&
-          unit_factor(base_color.y) && unit_factor(base_color.z) && base_color.w == 1.0F;
-    } else if (name == TfToken("metallic")) {
-      supported = ReadScalar(value, metallic) && unit_factor(metallic);
-    } else if (name == TfToken("roughness")) {
-      supported = ReadScalar(value, roughness) && unit_factor(roughness);
-    } else if (name == TfToken("alpha_mode")) {
-      supported = value.IsHolding<int>() && value.UncheckedGet<int>() == 0;
-    } else if (name == TfToken("emissive")) {
-      merlin::Vec4 color{};
-      supported = ReadColor(value, color) && color.x == 0.0F && color.y == 0.0F && color.z == 0.0F;
-    }
-    if (!supported) {
-      return "unsupported gltf_pbr input " + name.GetString();
-    }
-  }
-
-  // Retain the Preview values and bindings for target failures. This profile
-  // shares Forward's coverage and emission policy with the fallback material.
-  const auto& fallback = parsed.material;
-  const auto& emission = fallback.parameters.emissive_radiance;
-  if (!parsed.preview_surface || !parsed.diagnostic.empty() ||
-      fallback.alpha_mode != merlin::AlphaMode::Opaque || parsed.opacity.texture ||
-      parsed.emissive.texture || emission.x != 0.0F || emission.y != 0.0F || emission.z != 0.0F ||
-      merlin::HasMaterialFeature(fallback.features, merlin::MaterialFeature::VertexColor)) {
-    return "gltf_pbr factors require an opaque Preview fallback with constant coverage and no emission";
-  }
-
-  namespace gltf = merlin::materialx::gltf_pbr;
-  static const auto module = gltf::Module();
-  static const auto defaults = gltf::ParameterDefaults();
-  auto& material = parsed.material;
-  material.module = module;
-  material.generated_parameters = defaults;
-  for (auto& entry : material.generated_parameters.entries) {
-    if (entry.name == "base_color") {
-      entry.values.front() = merlin::Vec3{base_color.x, base_color.y, base_color.z};
-    } else if (entry.name == "metallic") {
-      entry.values.front() = metallic;
-    } else if (entry.name == "roughness") {
-      entry.values.front() = roughness;
-    }
-  }
-  std::string record = defaults.key;
-  for (float value : {base_color.x, base_color.y, base_color.z, metallic, roughness}) {
-    merlin::AppendIdentityField(record, "value",
-        std::to_string(std::bit_cast<std::uint32_t>(value)));
-  }
-  material.generated_parameters.key = merlin::MakeIdentity(record);
-  material.generated_resources.key = module.key;
-  return {};
-}
-
 std::string GeneratedMaterialRejection(const ParsedMaterial& parsed) {
   if (!parsed.diagnostic.empty()) {
     return parsed.diagnostic;
@@ -1644,7 +1562,8 @@ std::optional<merlin::TextureDescriptor> ReadMaterialXImage(
     const char* node_type, merlin::SamplerDescriptor& sampler,
     std::string& diagnostic) {
   const TfToken expected(node_type);
-  const bool color = expected == TfToken("ND_image_color3");
+  const bool color = expected == TfToken("ND_image_color3") ||
+      expected == TfToken("ND_image_color4");
   const bool scalar = expected == TfToken("ND_image_float");
   if (image == nullptr || image->nodeTypeId != expected) {
     diagnostic = "expected a direct MaterialX " + expected.GetString() + " connection";
@@ -1692,6 +1611,319 @@ std::optional<merlin::TextureDescriptor> ReadMaterialXImage(
   // so it is sampled at v=0 on both backends without changing the tangent frame.
   return LoadTexture(*image, color_space, true, diagnostic);
 }
+
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+// The legacy delegate resource selects the Preview network first. Read the
+// MaterialX context separately so the Preview textures remain available for
+// fallback, including when a particular draw cannot supply the generated ABI.
+HdMaterialNetwork2 ReadMaterialXNetwork(const HdMaterialNetworkSchema& network) {
+  HdMaterialNetwork2 result;
+  const auto nodes = network.GetNodes();
+  for (const auto& name : nodes.GetNames()) {
+    const auto source = nodes.Get(name);
+    auto& node = result.nodes[SdfPath(name.GetString())];
+    if (const auto identifier = source.GetNodeIdentifier()) {
+      node.nodeTypeId = identifier->GetTypedValue(0.0F);
+    }
+    const auto parameters = source.GetParameters();
+    for (const auto& input : parameters.GetNames()) {
+      const auto parameter = parameters.Get(input);
+      const auto value = parameter.GetValue();
+      float sample_offset = 0.0F;
+#if PXR_VERSION == 2608
+      if (input == TfToken("file")) {
+        // UsdImaging 26.08 caches asset inputs sampled at zero, even across
+        // some material dirties. Use a positive offset that rounds to the
+        // frame time at ordinary USD time codes and preserves held assets at 0.
+        sample_offset = std::numeric_limits<float>::min();
+      }
+#endif
+      node.parameters.emplace(input, value ? value->GetValue(sample_offset) : VtValue{});
+      if (const auto space = parameter.GetColorSpace()) {
+        node.parameters.emplace(TfToken("colorSpace:" + input.GetString()),
+            VtValue(space->GetTypedValue(0.0F)));
+      }
+    }
+    const auto inputs = source.GetInputConnections();
+    for (const auto& input : inputs.GetNames()) {
+      const auto connections = inputs.Get(input);
+      auto& destination = node.inputConnections[input];
+      for (std::size_t i = 0; i < connections.GetNumElements(); ++i) {
+        const auto connection = connections.GetElement(i);
+        const auto upstream = connection.GetUpstreamNodePath();
+        const auto output = connection.GetUpstreamNodeOutputName();
+        destination.push_back({upstream
+                ? SdfPath(upstream->GetTypedValue(0.0F).GetString()) : SdfPath(),
+            output ? output->GetTypedValue(0.0F) : TfToken()});
+      }
+    }
+  }
+  return result;
+}
+
+const HdMaterialNode2* GltfInputNode(const HdMaterialNetwork2& network,
+    const HdMaterialNode2& node, const char* input) {
+  const auto& connections = InputConnections(node, input);
+  if (connections.size() != 1 || connections.front().upstreamOutputName != TfToken("out")) {
+    return nullptr;
+  }
+  return ConnectedNode(network, node, input);
+}
+
+bool GltfUnitFactor(float value) {
+  return value >= 0.0F && value <= 1.0F;
+}
+
+bool ReadGltfColorFactor(const VtValue& value, merlin::Vec4& color) {
+  return ReadColor(value, color) && GltfUnitFactor(color.x) &&
+      GltfUnitFactor(color.y) && GltfUnitFactor(color.z) && color.w == 1.0F;
+}
+
+bool GltfLinearParameter(const HdMaterialNode2& node, const char* name) {
+  const auto space = ReadTokenParameter(node, name);
+  return space.empty() || space == "raw" || space == "lin_rec709";
+}
+
+template <typename T, typename Reader>
+const HdMaterialNode2* ReadGltfImageFactor(const HdMaterialNetwork2& network,
+    const HdMaterialNode2& surface, const char* input, const char* multiply_id,
+    T& factor, Reader read) {
+  const auto* node = GltfInputNode(network, surface, input);
+  if (node == nullptr || node->nodeTypeId != TfToken(multiply_id)) {
+    return node;
+  }
+  const auto* value = FindParameter(*node, "in2");
+  if (value == nullptr || !InputConnections(*node, "in2").empty() ||
+      !GltfLinearParameter(*node, "colorSpace:in2") || !read(*value, factor)) {
+    return nullptr;
+  }
+  return GltfInputNode(network, *node, "in1");
+}
+
+const HdMaterialNode2* GltfChannelImage(const HdMaterialNetwork2& network,
+    const HdMaterialNode2* extract, int channel) {
+  if (extract == nullptr ||
+      (extract->nodeTypeId != TfToken("ND_extract_vector4") &&
+          extract->nodeTypeId != TfToken("ND_extract_vector3"))) {
+    return nullptr;
+  }
+  const auto* index = FindParameter(*extract, "index");
+  if (!InputConnections(*extract, "index").empty() || index == nullptr ||
+      !index->IsHolding<int>() || index->UncheckedGet<int>() != channel) {
+    return nullptr;
+  }
+  const auto* image = GltfInputNode(network, *extract, "in");
+  const auto expected = extract->nodeTypeId == TfToken("ND_extract_vector4")
+      ? "ND_image_vector4" : "ND_image_vector3";
+  return image != nullptr && image->nodeTypeId == TfToken(expected) ? image : nullptr;
+}
+
+std::string ReadGltfTexture(const HdMaterialNetwork2& network,
+    const HdMaterialNode2& image, ParsedMaterial::ImageInput& destination) {
+  for (const auto& [name, connections] : image.inputConnections) {
+    if (!connections.empty() && name != TfToken("texcoord")) {
+      return "unsupported connected MaterialX image input " + name.GetString();
+    }
+  }
+  for (const auto& [name, value] : image.parameters) {
+    if (name != TfToken("file") && name != TfToken("colorSpace:file") &&
+        name != TfToken("colorSpace:default") &&
+        name != TfToken("default") && name != TfToken("uaddressmode") &&
+        name != TfToken("vaddressmode") && name != TfToken("filtertype") &&
+        name != TfToken("texcoord")) {
+      return "unsupported MaterialX image input " + name.GetString();
+    }
+  }
+  const auto& coordinates = InputConnections(image, "texcoord");
+  if (!coordinates.empty() && GltfInputNode(network, image, "texcoord") == nullptr) {
+    return "expected a single MaterialX UV0 connection";
+  }
+  const bool data = image.nodeTypeId == TfToken("ND_image_vector3") ||
+      image.nodeTypeId == TfToken("ND_image_vector4");
+  if (data && !GltfLinearParameter(image, "colorSpace:file")) {
+    return "packed and normal MaterialX images require linear data";
+  }
+  std::string diagnostic;
+  destination.texture = ReadMaterialXImage(network, &image,
+      image.nodeTypeId.GetText(), destination.sampler, diagnostic);
+  return diagnostic;
+}
+
+struct GltfPbrFactors {
+  merlin::Vec4 base_color{1.0F, 1.0F, 1.0F, 1.0F};
+  float metallic{1.0F};
+  float roughness{1.0F};
+  float normal_scale{1.0F};
+};
+
+std::string ReadGltfPbrTextures(const HdMaterialNetwork2& network,
+    const HdMaterialNode2& surface, GltfPbrFactors& factors,
+    decltype(ParsedMaterial::gltf_textures)& textures) {
+  auto* albedo = ReadGltfImageFactor(network, surface, "base_color",
+      "ND_multiply_color3", factors.base_color, ReadGltfColorFactor);
+  const bool albedo_conversion =
+      albedo != nullptr && albedo->nodeTypeId == TfToken("ND_convert_color4_color3");
+  if (albedo_conversion) {
+    albedo = GltfInputNode(network, *albedo, "in");
+  }
+  if (albedo == nullptr || albedo->nodeTypeId != TfToken(
+          albedo_conversion ? "ND_image_color4" : "ND_image_color3")) {
+    return "glTF base_color requires a UV0 color image and an optional constant factor";
+  }
+
+  const auto read_factor = [](const VtValue& value, float& factor) {
+    return ReadScalar(value, factor) && GltfUnitFactor(factor);
+  };
+  const auto* metallic = GltfChannelImage(network, ReadGltfImageFactor(network,
+      surface, "metallic", "ND_multiply_float", factors.metallic, read_factor), 2);
+  const auto* roughness = GltfChannelImage(network, ReadGltfImageFactor(network,
+      surface, "roughness", "ND_multiply_float", factors.roughness, read_factor), 1);
+  if (metallic == nullptr || metallic != roughness) {
+    return "glTF metallic and roughness require B and G from the same UV0 image";
+  }
+
+  const auto* normal = GltfInputNode(network, surface, "normal");
+  if (normal == nullptr || normal->nodeTypeId != TfToken("ND_normalmap_float")) {
+    return "glTF normal requires a tangent-space MaterialX normalmap";
+  }
+  for (const auto* name : {"normal", "tangent", "bitangent"}) {
+    if (!InputConnections(*normal, name).empty() || FindParameter(*normal, name)) {
+      return "custom MaterialX normalmap frame is unsupported";
+    }
+  }
+  if (const auto* scale = FindParameter(*normal, "scale");
+      !InputConnections(*normal, "scale").empty() ||
+      (scale && (!ReadScalar(*scale, factors.normal_scale) ||
+          !std::isfinite(factors.normal_scale) || factors.normal_scale < 0.0F))) {
+    return "unsupported glTF normalmap scale";
+  }
+  auto* normal_image = GltfInputNode(network, *normal, "in");
+  const bool normal_conversion =
+      normal_image != nullptr && normal_image->nodeTypeId == TfToken("ND_convert_vector4_vector3");
+  if (normal_conversion) {
+    normal_image = GltfInputNode(network, *normal_image, "in");
+  }
+  if (normal_image == nullptr || normal_image->nodeTypeId != TfToken(
+          normal_conversion ? "ND_image_vector4" : "ND_image_vector3")) {
+    return "glTF normalmap requires a UV0 normal image";
+  }
+  const std::array images{albedo, metallic, normal_image};
+  for (std::size_t i = 0; i < images.size(); ++i) {
+    if (auto diagnostic = ReadGltfTexture(network, *images[i], textures[i]);
+        !diagnostic.empty()) {
+      return std::string(ParsedMaterial::gltf_texture_names[i]) + ": " + diagnostic;
+    }
+  }
+  return {};
+}
+
+std::string BindGltfPbrMaterial(const HdContainerDataSourceHandle& prim,
+    ParsedMaterial& parsed) {
+  const auto schema = HdMaterialSchema::GetFromParent(prim)
+                          .GetMaterialNetwork(TfToken("mtlx"));
+  const auto terminal = schema.GetTerminals().Get(HdMaterialTerminalTokens->surface);
+  const auto upstream = terminal.GetUpstreamNodePath();
+  if (!upstream) {
+    return {};
+  }
+  const auto path = upstream->GetTypedValue(0.0F);
+  const auto identifier = schema.GetNodes().Get(path).GetNodeIdentifier();
+  if (!identifier || identifier->GetTypedValue(0.0F) != TfToken("ND_gltf_pbr_surfaceshader")) {
+    return {};
+  }
+
+  const auto network = ReadMaterialXNetwork(schema);
+  const auto& surface = network.nodes.at(SdfPath(path.GetString()));
+  bool textured = false;
+  for (const auto& [name, connections] : surface.inputConnections) {
+    if (connections.empty()) {
+      continue;
+    }
+    if (name != TfToken("base_color") && name != TfToken("metallic") &&
+        name != TfToken("roughness") && name != TfToken("normal")) {
+      return "connected gltf_pbr input " + name.GetString();
+    }
+    textured = true;
+  }
+
+  GltfPbrFactors factors;
+  for (const auto& [name, value] : surface.parameters) {
+    if (name.GetString().starts_with("colorSpace:") ||
+        !InputConnections(surface, name.GetText()).empty()) {
+      continue;
+    }
+    bool supported = false;
+    if (name == TfToken("base_color")) {
+      supported = GltfLinearParameter(surface, "colorSpace:base_color") &&
+          ReadGltfColorFactor(value, factors.base_color);
+    } else if (name == TfToken("metallic")) {
+      supported = ReadScalar(value, factors.metallic) && GltfUnitFactor(factors.metallic);
+    } else if (name == TfToken("roughness")) {
+      supported = ReadScalar(value, factors.roughness) && GltfUnitFactor(factors.roughness);
+    } else if (name == TfToken("alpha_mode")) {
+      supported = value.IsHolding<int>() && value.UncheckedGet<int>() == 0;
+    } else if (name == TfToken("occlusion") || name == TfToken("alpha")) {
+      float scalar{};
+      supported = ReadScalar(value, scalar) && scalar == 1.0F;
+    } else if (name == TfToken("emissive")) {
+      merlin::Vec4 color{};
+      supported = ReadColor(value, color) && color.x == 0.0F && color.y == 0.0F && color.z == 0.0F;
+    }
+    if (!supported) {
+      return "unsupported gltf_pbr input " + name.GetString();
+    }
+  }
+
+  const auto& fallback = parsed.material;
+  const auto& emission = fallback.parameters.emissive_radiance;
+  if (!parsed.preview_surface || !parsed.diagnostic.empty() ||
+      fallback.alpha_mode != merlin::AlphaMode::Opaque || parsed.opacity.texture ||
+      parsed.emissive.texture || emission.x != 0.0F || emission.y != 0.0F || emission.z != 0.0F ||
+      merlin::HasMaterialFeature(fallback.features, merlin::MaterialFeature::VertexColor)) {
+    return "gltf_pbr requires an opaque Preview fallback with constant coverage and no emission";
+  }
+
+  if (textured) {
+    decltype(parsed.gltf_textures) textures;
+    if (auto diagnostic = ReadGltfPbrTextures(network, surface, factors, textures);
+        !diagnostic.empty()) {
+      return diagnostic;
+    }
+    parsed.gltf_textures = std::move(textures);
+  }
+
+  namespace gltf = merlin::materialx::gltf_pbr;
+  namespace images = merlin::materialx::gltf_pbr_textured;
+  static const auto constant_module = gltf::Module();
+  static const auto constant_defaults = gltf::ParameterDefaults();
+  static const auto textured_module = images::Module();
+  static const auto textured_defaults = images::ParameterDefaults();
+  auto& material = parsed.material;
+  material.module = textured ? textured_module : constant_module;
+  material.generated_parameters = textured ? textured_defaults : constant_defaults;
+  for (auto& entry : material.generated_parameters.entries) {
+    if (entry.name == "base_color" || entry.name == "tinted_albedo_in2") {
+      entry.values.front() = merlin::Vec3{factors.base_color.x, factors.base_color.y,
+          factors.base_color.z};
+    } else if (entry.name == "metallic" || entry.name == "metallic_factor_in2") {
+      entry.values.front() = factors.metallic;
+    } else if (entry.name == "roughness" || entry.name == "roughness_factor_in2") {
+      entry.values.front() = factors.roughness;
+    } else if (entry.name == "mapped_normal_scale") {
+      entry.values.front() = merlin::Vec2{factors.normal_scale, factors.normal_scale};
+    }
+  }
+  std::string record = material.generated_parameters.key;
+  for (float value : {factors.base_color.x, factors.base_color.y, factors.base_color.z,
+           factors.metallic, factors.roughness, factors.normal_scale}) {
+    merlin::AppendIdentityField(record, "value",
+        std::to_string(std::bit_cast<std::uint32_t>(value)));
+  }
+  material.generated_parameters.key = merlin::MakeIdentity(record);
+  material.generated_resources.key = material.module->key;
+  return {};
+}
+#endif
 
 void ParseMaterialXNormal(const HdMaterialNetwork2& network,
     const HdMaterialNode2& surface, ParsedMaterial& result) {
@@ -2188,6 +2420,13 @@ struct MaterialEntry {
   std::optional<MaterialTextureKey> roughness_image;
   std::optional<MaterialTextureKey> emissive_image;
   std::optional<MaterialTextureKey> opacity_image;
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+  struct GeneratedTextureSlot {
+    std::optional<merlin::TextureBinding> binding;
+    std::optional<MaterialTextureKey> key;
+  };
+  std::array<GeneratedTextureSlot, ParsedMaterial::gltf_texture_names.size()> gltf_textures;
+#endif
 };
 
 struct MaterialTextureEntry {
@@ -2642,6 +2881,43 @@ public:
     }
   }
 
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+  auto BindGltfTexturesLocked(ParsedMaterial& parsed, const MaterialEntry& entry,
+      merlin::MaterialDescriptor& descriptor) {
+    decltype(entry.gltf_textures) slots;
+    if (!descriptor.module ||
+        descriptor.module->key != merlin::materialx::gltf_pbr_textured::kModuleKey) {
+      return slots;
+    }
+    auto& resources = descriptor.generated_resources;
+    std::string record = descriptor.module->key;
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+      const auto& previous = entry.gltf_textures[i];
+      auto& image = parsed.gltf_textures[i];
+      auto& slot = slots[i];
+      slot.binding = AcquireTextureSlotLocked(std::move(image.texture),
+          std::move(image.sampler), true, previous.binding, previous.key, slot.key);
+      const auto& binding = slot.binding.value();
+      const auto* name = ParsedMaterial::gltf_texture_names[i];
+      resources.entries.push_back({name, merlin::MaterialValueType::CombinedTextureSampler,
+          {{binding.texture, binding.sampler}}});
+      merlin::AppendIdentityField(record, name, std::to_string(binding.texture.value()));
+      merlin::AppendIdentityField(record, "sampler", std::to_string(binding.sampler.value()));
+    }
+    resources.key = merlin::MakeIdentity(record);
+    return slots;
+  }
+
+  void ReplaceGltfTexturesLocked(MaterialEntry& entry,
+      decltype(MaterialEntry::gltf_textures) slots = {}) {
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+      ReleaseMaterialTextureLocked(entry.gltf_textures[i].key, slots[i].key);
+      ReleaseMaterialSamplerLocked(entry.gltf_textures[i].binding, slots[i].binding);
+    }
+    entry.gltf_textures = std::move(slots);
+  }
+#endif
+
   void SyncMaterial(const SdfPath& path, ParsedMaterial parsed) {
     ScopedAtomicTimer update_timer(g_hydra_telemetry.render_world_update_ns);
 #ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
@@ -2698,6 +2974,7 @@ public:
             "handwritten-forward");
       }
     }
+    auto gltf_textures = BindGltfTexturesLocked(parsed, entry, descriptor);
 #endif
     if (created) {
       entry.handle = world_.CreateMaterial(descriptor);
@@ -2707,6 +2984,9 @@ public:
       entry.roughness_image = std::move(roughness_image);
       entry.emissive_image = std::move(emissive_image);
       entry.opacity_image = std::move(opacity_image);
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+      entry.gltf_textures = std::move(gltf_textures);
+#endif
       entry.descriptor = std::move(descriptor);
       return;
     }
@@ -2731,6 +3011,9 @@ public:
     if (aspects != merlin::ChangeAspect::None) {
       world_.UpdateMaterial(entry.handle, descriptor, aspects);
     }
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+    ReplaceGltfTexturesLocked(entry, std::move(gltf_textures));
+#endif
     ReleaseMaterialSamplerLocked(
         entry.descriptor.base_color_texture, descriptor.base_color_texture);
     ReleaseMaterialSamplerLocked(
@@ -3028,6 +3311,11 @@ public:
         gltf.fragment = PluginDirectory() / "materialx" / "gltf-pbr-forward.spv";
         merlin::materialx::gltf_pbr::SetVulkanLayout(gltf);
         factory_options.renderer.generated_material_artifacts.push_back(std::move(gltf));
+        merlin::vulkan::GeneratedMaterialArtifact gltf_textured;
+        gltf_textured.module_key = merlin::materialx::gltf_pbr_textured::kModuleKey;
+        gltf_textured.fragment = PluginDirectory() / "materialx" / "gltf-pbr-textured-forward.spv";
+        merlin::materialx::gltf_pbr_textured::SetVulkanLayout(gltf_textured);
+        factory_options.renderer.generated_material_artifacts.push_back(std::move(gltf_textured));
         factory_options.renderer.descriptor_backend =
             merlin::vulkan::DescriptorBackendRequest::Conventional;
       }
@@ -3081,6 +3369,12 @@ public:
         gltf.opaque_capture_library = directory / "gltf-pbr-opaque.metallib";
         merlin::materialx::gltf_pbr::SetMetalLayout(gltf);
         backend_options.generated_material_artifacts.push_back(std::move(gltf));
+        merlin::metal::GeneratedMaterialArtifact gltf_textured;
+        gltf_textured.module_key = merlin::materialx::gltf_pbr_textured::kModuleKey;
+        gltf_textured.forward_library = directory / "gltf-pbr-textured-forward.metallib";
+        gltf_textured.opaque_capture_library = directory / "gltf-pbr-textured-opaque.metallib";
+        merlin::materialx::gltf_pbr_textured::SetMetalLayout(gltf_textured);
+        backend_options.generated_material_artifacts.push_back(std::move(gltf_textured));
       }
 #endif
       if (const auto capacity =
@@ -3881,6 +4175,9 @@ private:
       std::unordered_map<std::string, MaterialEntry>::iterator found) {
     auto& entry = found->second;
     world_.Remove(entry.handle);
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+    ReplaceGltfTexturesLocked(entry);
+#endif
     ReleaseMaterialTextureLocked(entry.base_color_image);
     ReleaseMaterialTextureLocked(entry.normal_image);
     ReleaseMaterialSamplerLocked(entry.descriptor.base_color_texture);

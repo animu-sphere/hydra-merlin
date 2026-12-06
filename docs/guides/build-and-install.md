@@ -519,7 +519,7 @@ ctest --test-dir build-materialx -C Debug -R merlin-materialx --output-on-failur
 ### Generated MaterialX for Hydra
 
 Vulkan and Metal Hydra builds package generated artifacts for textured Standard
-Surface and factor-only glTF PBR when the MaterialX generator is available. If
+Surface and opaque glTF PBR when the MaterialX generator is available. If
 OpenUSD ships an older MaterialX SDK, build the generator separately from the
 same Merlin checkout and pass its executable and data root to the Hydra build.
 The data root is the directory containing the compatible MaterialX `libraries`
@@ -548,13 +548,12 @@ multi-config build.
 
 Set `MERLIN_HYDRA2_GENERATED_MATERIALX=1` in the usdview environment to select
 the packaged path for eligible draws. The opt-in uses conventional descriptors
-on Vulkan. The `gltf_pbr` profile reads constant base color, metallic, and
-roughness from `outputs:mtlx:surface` on opaque materials with a Preview
-fallback. The generated Forward pass uses metallic and roughness for direct
-specular and dome reflections. Rejected inputs report
+on Vulkan. To use generated glTF PBR, the material must expose an opaque
+`gltf_pbr` terminal in `outputs:mtlx:surface` and a UsdPreviewSurface fallback
+in `outputs:surface`. Rejected inputs report
 `hydra.material.gltf-pbr-fallback` with the reason. See the
-[Open Chess Set gate](forward-validation.md#open-chess-set) for qualification
-and the [support matrix](../reference/support-matrix.md) for coverage.
+[glTF PBR host gate](forward-validation.md#gltf-pbr-host-gate) and the
+[support matrix](../reference/support-matrix.md) for profile coverage.
 
 ## Install
 

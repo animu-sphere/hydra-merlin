@@ -11,6 +11,26 @@ Legend: ✅ done
 
 ---
 
+## Textured glTF PBR in Vulkan Hydra — 2026-12-07
+
+The textured-profile changes based on `c5c3dc5` ran in Release on Windows with
+an RTX A5000 (driver 597.16), Vulkan SDK 1.4.350, Slang 2026.8, MaterialX
+1.39.6, OpenUSD 26.08, and usdGltfFileFormat 0.18.0. The installed-plugin
+fixture used generated Forward for the factor and texture edits, used
+Preview with a missing normal image, and reproduced the original image after
+restoration. Edits and recovery created no pipelines or shader modules.
+All 11 selected Hydra, renderer, and install tests and all 27 MaterialX
+tests passed. The textured profile also compiled to Metal Forward and opaque
+capture with matching material binding layouts.
+
+`Avocado.gltf` from the Khronos sample corpus used generated Forward for its
+single draw. The 401 × 301 Tier 0 and HgiVulkan GPU-copy captures matched
+exactly in RGBA, with 28,372 covered pixels in each mode. The first tagged
+frame took 20.67 ms on Tier 0 and 24.89 ms on HgiVulkan in the backend. The
+next frame took 0.90 and 0.79 ms, respectively, with no pipeline or shader
+module creation. Each mode ran once. See the
+[glTF PBR host gate](../guides/forward-validation.md#gltf-pbr-host-gate).
+
 ## v0.18.4 Metal MaterialX verification — 2026-12-06
 
 At `af9d0af`, Core + Metal Release passed all 60 CTests on Apple M3 with

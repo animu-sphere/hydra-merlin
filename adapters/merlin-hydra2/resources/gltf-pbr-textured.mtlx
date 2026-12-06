@@ -1,0 +1,46 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <texcoord name="uv" type="vector2" />
+  <image name="albedo" type="color3">
+    <input name="file" type="filename" value="albedo.png" />
+    <input name="texcoord" type="vector2" nodename="uv" />
+  </image>
+  <image name="metallic_roughness" type="vector3">
+    <input name="file" type="filename" value="metallic-roughness.png" />
+    <input name="texcoord" type="vector2" nodename="uv" />
+  </image>
+  <image name="normal_texture" type="vector3">
+    <input name="file" type="filename" value="normal.png" />
+    <input name="texcoord" type="vector2" nodename="uv" />
+  </image>
+  <extract name="metallic_channel" type="float">
+    <input name="in" type="vector3" nodename="metallic_roughness" />
+    <input name="index" type="integer" value="2" />
+  </extract>
+  <extract name="roughness_channel" type="float">
+    <input name="in" type="vector3" nodename="metallic_roughness" />
+    <input name="index" type="integer" value="1" />
+  </extract>
+  <multiply name="tinted_albedo" type="color3">
+    <input name="in1" type="color3" nodename="albedo" />
+    <input name="in2" type="color3" value="1, 1, 1" />
+  </multiply>
+  <multiply name="metallic_factor" type="float">
+    <input name="in1" type="float" nodename="metallic_channel" />
+    <input name="in2" type="float" value="1" />
+  </multiply>
+  <multiply name="roughness_factor" type="float">
+    <input name="in1" type="float" nodename="roughness_channel" />
+    <input name="in2" type="float" value="1" />
+  </multiply>
+  <normalmap name="mapped_normal" type="vector3">
+    <input name="in" type="vector3" nodename="normal_texture" />
+    <input name="scale" type="vector2" value="1, 1" />
+  </normalmap>
+  <gltf_pbr name="surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="tinted_albedo" />
+    <input name="metallic" type="float" nodename="metallic_factor" />
+    <input name="roughness" type="float" nodename="roughness_factor" />
+    <input name="normal" type="vector3" nodename="mapped_normal" />
+  </gltf_pbr>
+</materialx>

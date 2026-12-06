@@ -108,6 +108,8 @@ endfunction()
 merlin_hydra_generate_material(packaged standard-surface-textured "")
 merlin_hydra_generate_material(gltf_pbr gltf-pbr-factors "gltf-pbr-"
   -DMERLIN_MATERIAL_FORWARD_SPECULAR=1)
+merlin_hydra_generate_material(gltf_pbr_textured gltf-pbr-textured "gltf-pbr-textured-"
+  -DMERLIN_MATERIAL_FORWARD_SPECULAR=1)
 target_include_directories(merlin-hydra2-runtime PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}/generated/materialx/${_backend}")
 target_compile_definitions(merlin-hydra2-runtime PRIVATE MERLIN_HYDRA2_GENERATED_MATERIAL=1)

@@ -6,7 +6,7 @@ import runpy
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 from pxr.Usdviewq.common import ColorCorrectionModes, RenderModes
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QColor, QImage
 
 
 def _make_fixture(stage):
@@ -21,6 +21,9 @@ def _make_fixture(stage):
     mesh.CreatePointsAttr([(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)])
     mesh.CreateFaceVertexCountsAttr([4])
     mesh.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
+    UsdGeom.PrimvarsAPI(mesh).CreatePrimvar(
+        "st", Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.vertex
+    ).Set([(0, 0), (1, 0), (1, 1), (0, 1)])
 
     material = UsdShade.Material.Define(stage, "/GltfMaterial")
     preview = UsdShade.Shader.Define(stage, "/GltfMaterial/Preview")
@@ -43,6 +46,69 @@ def _make_fixture(stage):
     assert material.CreateSurfaceOutput("mtlx").ConnectToSource(terminal)
     UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(material)
     return shader
+
+
+def _add_textures(shader, directory):
+    stage = shader.GetPrim().GetStage()
+    graph = shader.GetPath().GetParentPath()
+
+    def node(name, identifier, output_type):
+        result = UsdShade.Shader.Define(stage, graph.AppendChild(name))
+        result.CreateIdAttr(identifier)
+        return result, result.CreateOutput("out", output_type)
+
+    def write(name, rows):
+        image = QImage(2, 2, QImage.Format_RGBA8888)
+        for y, color in enumerate(rows):
+            for x in range(image.width()):
+                image.setPixelColor(x, y, QColor(*color))
+        path = directory / (name + ".png")
+        assert image.save(str(path)), path
+        return Sdf.AssetPath(str(path))
+
+    types = Sdf.ValueTypeNames
+    packed_rough = write("packed-rough", [(250, 217, 0)] * 2)
+    packed_metal = write("packed-metal", [(0, 64, 255)] * 2)
+    flat = write("normal-flat", [(128, 128, 255)] * 2)
+    tilted = write("normal-tilted", [(255, 128, 128)] * 2)
+    # The top image row must appear at high MaterialX v. The alpha channel
+    # is deliberately fractional to exercise glTF's OPAQUE coverage.
+    albedo_asset = write("albedo", [(220, 30, 30, 64), (30, 30, 220, 64)])
+    coordinates, st = node("st", "ND_geompropvalue_vector2", types.Float2)
+    coordinates.CreateInput("geomprop", types.String).Set("st")
+
+    def image(name, kind, output_type, asset):
+        result, out = node(name, "ND_image_" + kind, output_type)
+        file_input = result.CreateInput("file", types.Asset)
+        file_input.Set(asset)
+        assert result.CreateInput("texcoord", types.Float2).ConnectToSource(st)
+        result.CreateInput("filtertype", types.String).Set("closest")
+        return file_input, out
+
+    albedo_file, albedo = image("albedo", "color4", types.Color4f, albedo_asset)
+    albedo_file.GetAttr().SetColorSpace("srgb_texture")
+    rgb, color = node("rgb", "ND_convert_color4_color3", types.Color3f)
+    assert rgb.CreateInput("in", types.Color4f).ConnectToSource(albedo)
+    tint, tinted = node("tint", "ND_multiply_color3", types.Color3f)
+    assert tint.CreateInput("in1", types.Color3f).ConnectToSource(color)
+    factor = tint.CreateInput("in2", types.Color3f)
+    factor.Set(Gf.Vec3f(1))
+    assert shader.GetInput("base_color").ConnectToSource(tinted)
+
+    packed_file, packed = image("packed", "vector4", types.Float4, packed_rough)
+    for name, index in (("roughness", 1), ("metallic", 2)):
+        channel, out = node(name + "Channel", "ND_extract_vector4", types.Float)
+        assert channel.CreateInput("in", types.Float4).ConnectToSource(packed)
+        channel.CreateInput("index", types.Int).Set(index)
+        assert shader.GetInput(name).ConnectToSource(out)
+
+    normal_file, normal = image("normalImage", "vector4", types.Float4, flat)
+    convert, xyz = node("normalXyz", "ND_convert_vector4_vector3", types.Vector3f)
+    assert convert.CreateInput("in", types.Float4).ConnectToSource(normal)
+    normal_map, out = node("normalMap", "ND_normalmap_float", types.Vector3f)
+    assert normal_map.CreateInput("in", types.Vector3f).ConnectToSource(xyz)
+    assert shader.CreateInput("normal", types.Vector3f).ConnectToSource(out)
+    return factor, packed_file, packed_metal, normal_file, tilted, flat
 
 
 def testUsdviewInputFunction(controller):
@@ -128,3 +194,39 @@ def testUsdviewInputFunction(controller):
         _, polished_metal = capture("gltf-pbr-polished-metal", draws=1)
         assert rough_metal[0] + 8 < dielectric[0], (rough_metal, dielectric)
         assert polished_metal[0] > rough_metal[0] + 24, (polished_metal, rough_metal)
+
+        directory = Path(root).parent
+        factor, packed, metal, normal, tilted, flat = _add_textures(shader, directory)
+        capture("gltf-pbr-textured", draws=1)
+        baseline = QImage(f"{root}-gltf-pbr-textured{extension}")
+        x, y = baseline.width() // 2, baseline.height() // 2
+        top = baseline.pixelColor(x, y - 30)
+        bottom = baseline.pixelColor(x, y + 30)
+        assert top.red() > top.blue() + 12 and bottom.blue() > bottom.red() + 12, (top, bottom)
+
+        def warm(phase, draws=1, channel=None):
+            capture(phase, draws, channel)
+            for event in helpers["_read_events"]():
+                if event["phase"] == phase:
+                    assert event["pipeline_creation_count"] == 0, event
+                    assert event["shader_module_cache_misses"] == 0, event
+            return QImage(f"{root}-{phase}{extension}")
+
+        factor.Set(Gf.Vec3f(0.2, 1, 1))
+        edited = warm("gltf-pbr-textured-factor")
+        assert edited.pixelColor(x, y - 30).red() + 12 < top.red()
+        factor.Set(Gf.Vec3f(1))
+        packed_baseline = packed.Get()
+        assert packed.Set(metal)
+        edited = warm("gltf-pbr-textured-packed")
+        assert abs(edited.pixelColor(x, y).blue() - baseline.pixelColor(x, y).blue()) > 12
+        assert packed.Set(packed_baseline)
+        assert normal.Set(tilted)
+        edited = warm("gltf-pbr-textured-normal")
+        assert edited.pixelColor(x, y - 30).red() + 12 < top.red()
+
+        assert normal.Set(Sdf.AssetPath(str(directory / "missing-gltf-normal.png")))
+        capture("gltf-pbr-textured-fallback", draws=0, channel=1)
+        assert normal.Set(flat)
+        restored = warm("gltf-pbr-textured-restored")
+        assert restored == baseline
