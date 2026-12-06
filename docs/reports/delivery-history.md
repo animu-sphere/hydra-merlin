@@ -11,6 +11,66 @@ Legend: ✅ done
 
 ---
 
+## Generated Forward timing in two additional Vulkan host scenes — 2026-12-06
+
+Release builds at `9a495ad` ran on Windows with a Ryzen 9 7950X, an NVIDIA
+RTX A5000 (driver 597.16), Vulkan SDK 1.4.350, Slang 2026.8, MaterialX 1.39.6,
+and OpenUSD 26.08. usdview loaded the installed plugin with Vulkan validation
+enabled and compared handwritten Forward with the packaged generated profile.
+
+For each scene, both modes shared a USD overlay that bound the Open Chess Set
+board's four-map MaterialX to each UV-bearing mesh under `shader_ball` in
+Standard Shader Ball and `Kitchen_1/Geom/Cabinets` in Kitchen_set. Both modes
+used the authored shader ball camera or the
+[Kitchen_set sink recipe](../../adapters/merlin-hydra2/tests/fixtures/kitchen-interior-views.json).
+Generated Forward executed 4 of 12 and 65 of 1,788 draws, respectively.
+
+Each cell summarizes three fresh usdview processes per mode and presentation
+path. The first renderer frame was 601 × 466. Warm results are the median of
+the three per-process medians, each measured over 40 static frames at 597 × 540
+after eight warmup frames. Driver cache state, clocks, and power were unpinned.
+Times are backend wall time / GPU execution time in milliseconds.
+
+| Scene | Presentation | First handwritten | First generated | Warm handwritten | Warm generated |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Standard Shader Ball | Tier 0 | 59.60 / 0.57 | 59.12 / 0.57 | 2.15 / 0.67 | 2.20 / 0.66 |
+| Standard Shader Ball | HgiVulkan GPU copy | 59.31 / 3.85 | 60.12 / 3.10 | 1.32 / 0.50 | 1.40 / 0.50 |
+| Kitchen_set | Tier 0 | 138.33 / 0.54 | 127.96 / 0.53 | 11.21 / 0.59 | 10.73 / 0.58 |
+| Kitchen_set | HgiVulkan GPU copy | 135.49 / 7.71 | 135.22 / 8.17 | 12.89 / 0.45 | 12.67 / 0.44 |
+
+Every generated run added one first-frame shader module miss and had the same
+pipeline creation count as its handwritten counterpart. All 960 warm frames
+had zero upload bytes, pipeline creations, or shader module misses. In
+Kitchen_set, warm command recording took 8.9–11.4 ms across the four
+configurations. For first use, the main-thread `HdRenderIndex::SyncAll` trace
+medians were 129–135 ms in Shader Ball and 222–227 ms in Kitchen_set across
+both modes. Shader Ball first-frame backend times ranged from 56 to 363 ms
+across individual runs.
+
+Prioritize profiling first-use scene and resource work. In Kitchen_set, the
+first-frame GPU Scene update went from 45–49 ms handwritten to 60–62 ms
+generated, while command recording went from 59–63 ms to 40–46 ms. The GPU
+Scene update scope includes generated pipeline preflight and resource
+synchronization. Measure those costs independently before estimating gains
+from asynchronous compilation, a persistent pipeline cache, or changed
+resource residency. The shared material exercises reuse of one generated
+module. MaterialX generation and Slang compilation ran at build time for these
+packaged artifacts.
+
+Shader Ball generated captures differed from handwritten by at most two 8-bit
+RGB levels over 12–13 pixels per pair. Kitchen_set varied by up to 119 levels in
+repeat captures with the same material mode and presentation path. Across
+pixels that remained stable in all repeats within each material mode, the
+generated and handwritten Kitchen_set captures differed by at most one level.
+The Kitchen_set runs provide timing evidence, with image regression coverage
+supplied by the [Open Chess Set gate](../guides/forward-validation.md#open-chess-set).
+
+The rebuilt Vulkan configurations passed all 27 MaterialX-labeled tests, six
+native Forward output and installed-package tests, and nine Hydra, presentation,
+and install-tree tests. The generated Open Chess Set run matched all 92 Tier 0
+and HgiVulkan image pairs exactly. Metal-target compilation and reflection ran
+in the MaterialX group. Native Metal execution requires an Apple host.
+
 ## Generated Standard Surface in Vulkan Hydra — 2026-12-06
 
 The Vulkan Hydra changes on `20e8ccf` ran in Release on Windows with an

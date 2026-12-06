@@ -13,9 +13,6 @@ Handwritten Forward is the image reference. The generated path uses the
 material evaluation and the [Forward validation gates](../guides/forward-validation.md)
 for rendering evidence.
 
-- Measure first-frame and steady-state costs on additional representative
-  host scenes. Use stage timings to prioritize asynchronous compilation,
-  artifact and pipeline cache work, and material resource residency.
 - Before closing the milestone, run generation, target reflection,
   install-tree consumption, and image regressions on the claimed paths.
   Record the supported surface inputs and each verified backend and
