@@ -102,8 +102,11 @@ including its Qt bindings, PyOpenGL and NumPy:
 Launch the SDK's `usdview` with `--renderer Merlin /path/to/scene.usdc`. These
 host dependencies are separate from `slangc` and the backend's SDK.
 
-For a direct PLY import and rendering smoke test, see the
-[Gaussian PLY host session](../../formations/gaussian-host-session/README.md).
+OpenStrata Formations can open additional file formats directly in usdview.
+See the [glTF host session](../../formations/gltf-host-session/README.md) for
+`.gltf` and `.glb`, and the
+[Gaussian PLY host session](../../formations/gaussian-host-session/README.md)
+for Graphdeco-style `.ply`.
 
 ### Presentation path
 
