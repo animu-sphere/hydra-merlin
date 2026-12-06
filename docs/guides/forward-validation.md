@@ -150,6 +150,8 @@ ctest --test-dir build/vulkan-hydra -C Release \
   -R '^merlin-hydra2-usdview-gltf-pbr$' --output-on-failure
 ```
 
+Use `build/metal-hydra` for the same check with a Metal build.
+
 The self-contained fixture checks generated selection, the UV0 row direction,
 packed channels, normal perturbation, and pipeline reuse across factor and
 file-input edits. It checks R-channel occlusion under separate direct and
@@ -167,6 +169,9 @@ discoverable in the same OpenUSD runtime. Set
 such as Khronos's `BoomBox.gltf` or `Avocado.gltf`. The
 [`gltf_pbr_usdview_test.py` callback](../../adapters/merlin-hydra2/tests/gltf_pbr_usdview_test.py)
 also accepts a `.gltf` stage and checks generated draw counts and coverage.
+For `BoomBox.gltf` on Metal, set `MERLIN_METAL_HEAP_MIB=256` before starting
+usdview. Its textures exceed the default 64 MiB scene heap. To repeat the
+capture through Tier 0, also set `MERLIN_HYDRA2_DISABLE_HGI_METAL_BRIDGE=1`.
 
 ## Vulkan host gates
 

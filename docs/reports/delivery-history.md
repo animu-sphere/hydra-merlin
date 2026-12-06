@@ -28,8 +28,22 @@ exactly, with 39,595 covered pixels in each mode. The next tagged frame
 created no pipelines or shader modules on either path. The installed fixture
 checked direct and indirect occlusion behavior, sRGB emissive decoding, and
 Preview fallback and recovery after removing normal and emissive images.
-All 13 selected Hydra, lighting, and install tests passed. Native Metal host
-execution remains pending.
+All 13 selected Hydra, lighting, and install tests passed.
+
+At `c9b37df` on Apple M3 with macOS 15.7.9 and Xcode 16.4, all 64 Core +
+Metal Release CTests and all nine selected Hydra, lighting, and install tests
+passed without skips. With OpenUSD 26.08, the installed glTF PBR fixture
+passed in Tier 0 and HgiMetal GPU copy, and all 20 RGBA captures matched
+exactly across the two paths. The fixture covered factor and texture edits,
+occlusion, emissive color decoding, and fallback and recovery. The host runs
+used Metal API validation.
+
+The original `BoomBox.gltf` ran with usdGltfFileFormat 0.18.0 built against
+that OpenUSD runtime. Its four 2048 × 2048 maps exhausted the default 64 MiB
+Metal scene heap. With `MERLIN_METAL_HEAP_MIB=256`, both presentation paths
+used generated Forward for the single draw with zero fallbacks and produced
+identical 401 × 301 RGBA captures with 39,595 covered pixels. Repeated tagged
+frames created no pipelines or shader modules.
 [Forward validation](../guides/forward-validation.md#gltf-pbr-host-gate)
 
 ## Textured glTF PBR in Vulkan Hydra — 2026-12-07

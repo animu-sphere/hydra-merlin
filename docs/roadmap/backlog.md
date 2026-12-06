@@ -55,18 +55,7 @@ passes, and resource ownership in Merlin. See the
 [material function boundary](../design/materialxgenslang-boundary.md) and the
 [support matrix](../reference/support-matrix.md).
 
-1. **Qualify the original BoomBox sample.** Extend the opaque textured profile
-   with named outputs, R-channel occlusion for indirect light, sRGB emissive
-   input, and alpha handling according to the effective mode. Include the glTF
-   Default sample, which authors `occlusion=0`, in the occlusion checks. Exercise
-   the MaterialX document in the compiler and render the USD network through the
-   [glTF host session](../../formations/gltf-host-session/README.md).
-   The compiler, Windows Vulkan host, and Metal target checks are recorded
-   in the [BoomBox evidence](../reports/delivery-history.md#boombox-in-generated-forward--2026-12-07).
-   Native Metal host validation remains pending.
-   [BoomBox graph](https://github.com/AcademySoftwareFoundation/MaterialX/blob/main/resources/Materials/Examples/GltfPbr/gltf_pbr_boombox.mtlx) ·
-   [glTF material semantics](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#materials)
-2. **Qualify Standard Surface texture graphs and assignments.** Use
+1. **Qualify Standard Surface texture graphs and assignments.** Use
    Greysphere Calibration for `place2d`, `fileprefix`, clamped sampling and
    color space. Use a reduced Wood Tiled graph for UV repetition and nodegraph
    outputs. Use the Wood and Brass Look files and Chess Set to check XInclude,
@@ -74,7 +63,7 @@ passes, and resource ownership in Merlin. See the
    Use the original Wood and Brass materials to track the remaining specular
    and coat work. Run the existing USD Open Chess Set gate for regression
    coverage. [Forward validation](../guides/forward-validation.md#open-chess-set)
-3. **Extend lighting and graph coverage with focused fixtures.** Qualify
+2. **Extend lighting and graph coverage with focused fixtures.** Qualify
    Standard Surface specular controls and opaque OpenPBR before selecting
    additional lobes. Use Glass for transmission, Carpaint for coat, and OpenPBR
    Velvet and Soap Bubble for fuzz and thin film. Use Brick, Marble, and Onyx
