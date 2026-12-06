@@ -86,14 +86,14 @@ def vulkan_layout(root):
         yield f"  artifact.reflection.resources.entries.push_back({{{layout}}});"
 
 
-def generate(backend, root, destination):
+def generate(backend, root, destination, profile="packaged"):
     layout = {"metal": metal_layout, "vulkan": vulkan_layout}[backend]
     lines = list(layout(root))
     name = backend.capitalize()
     with destination.open("w", encoding="utf-8") as output:
         print("#pragma once", file=output)
         print(f"#include <merlin/{backend}/backend.hpp>", file=output)
-        print("namespace merlin::materialx::packaged {", file=output)
+        print(f"namespace merlin::materialx::{profile} {{", file=output)
         print(f"inline void Set{name}Layout(merlin::{backend}::GeneratedMaterialArtifact& artifact) {{",
               file=output)
         print(*lines, sep="\n", file=output)
@@ -101,4 +101,4 @@ def generate(backend, root, destination):
 
 
 if __name__ == "__main__":
-    generate(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]))
+    generate(sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), *sys.argv[4:])

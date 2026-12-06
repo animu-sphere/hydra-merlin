@@ -19,7 +19,9 @@ float4 merlin_materialx_standard_surface_test_fragment(
 {
     MaterialInputs material_inputs = {};
     material_inputs.normalWorld = input.normal_world;
+#if defined(MERLIN_MATERIAL_INPUT_TEXCOORD_0)
     material_inputs.texcoord_0 = input.texcoord_0;
+#endif
 #if defined(MERLIN_MATERIAL_INPUT_TANGENT_FRAME)
     material_inputs.tangentWorld = input.tangent_world;
     material_inputs.bitangentWorld = input.bitangent_world;

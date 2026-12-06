@@ -409,6 +409,25 @@ if(MERLIN_BUILD_TESTS)
       set(_merlin_hydra2_test_backend metal)
     endif()
     if(TARGET OpenGL::GL)
+      if(TARGET merlin-hydra2-materialx-artifacts)
+        add_test(NAME merlin-hydra2-usdview-gltf-pbr
+          COMMAND ${CMAKE_COMMAND}
+            "-DMERLIN_CMAKE_COMMAND=${CMAKE_COMMAND}"
+            "-DMERLIN_BUILD_DIR=${CMAKE_BINARY_DIR}"
+            "-DMERLIN_CONFIG=$<CONFIG>"
+            "-DMERLIN_STAGE_DIR=${CMAKE_CURRENT_BINARY_DIR}/usdview-gltf-pbr-install"
+            "-DMERLIN_INSTALL_LIBDIR=${CMAKE_INSTALL_LIBDIR}"
+            "-DMERLIN_INSTALL_DATADIR=${CMAKE_INSTALL_DATADIR}"
+            "-DMERLIN_PXR_ROOT=${_merlin_pxr_root}"
+            "-DMERLIN_PYTHON=${Python3_EXECUTABLE}"
+            "-DMERLIN_TESTUSDVIEW=${MERLIN_TESTUSDVIEW_SCRIPT}"
+            "-DMERLIN_HYDRA2_TEST_BACKEND=${_merlin_hydra2_test_backend}"
+            "-DMERLIN_USDVIEW_TEST_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/gltf_pbr_usdview_test.py"
+            -DMERLIN_GLTF_PBR_ONLY=ON
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_usdview_smoke.cmake")
+        set_tests_properties(merlin-hydra2-usdview-gltf-pbr PROPERTIES
+          LABELS "hydra;host-smoke;gpu;materialx" TIMEOUT 65 RUN_SERIAL TRUE)
+      endif()
       add_test(NAME merlin-hydra2-usdview-shading-modes
         COMMAND ${CMAKE_COMMAND}
           "-DMERLIN_CMAKE_COMMAND=${CMAKE_COMMAND}"

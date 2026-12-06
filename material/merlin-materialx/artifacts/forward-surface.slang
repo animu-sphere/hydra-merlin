@@ -9,13 +9,18 @@ float4 ShadeGeneratedForwardSurface(ForwardVertexOutput input, bool front_facing
     SurfaceGeometry surface = BuildForwardSurface(input, front_facing, constants, draw);
     MaterialInputs material_inputs = {};
     material_inputs.normalWorld = surface.shading_normal_base;
+#if defined(MERLIN_MATERIAL_INPUT_TEXCOORD_0)
     material_inputs.texcoord_0 = input.texture_coordinate;
+#endif
 #if defined(MERLIN_MATERIAL_INPUT_TANGENT_FRAME)
     material_inputs.tangentWorld = surface.tangent.xyz;
     material_inputs.bitangentWorld = surface.bitangent;
 #endif
     MaterialResult evaluated = evaluateMaterial(material_inputs);
     surface.shading_normal = ResolveShadingNormal(surface, evaluated.shading_normal);
+#if defined(MERLIN_MATERIAL_FORWARD_SPECULAR)
+    draw.feature_mask |= kForwardSpecularFlag;
+#endif
     return ShadeEvaluatedForward(input, surface, constants,
         float4(evaluated.base_color, input.color.a),
         float2(evaluated.metalness, evaluated.specular_roughness),

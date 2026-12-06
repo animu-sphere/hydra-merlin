@@ -1,5 +1,7 @@
 #include <merlin/materialx/compiler.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -32,12 +34,13 @@ void WriteValue(std::ostream& out, const merlin::MaterialValue& value) {
   }, value);
 }
 
-std::string ModuleHeader(const merlin::materialx::MaterialFunctionModule& generated) {
+std::string ModuleHeader(const merlin::materialx::MaterialFunctionModule& generated,
+    std::string_view profile) {
   const auto& module = generated.logical_module;
   std::ostringstream out;
   out << "#pragma once\n"
       << "#include <merlin/core/types.hpp>\n"
-      << "namespace merlin::materialx::packaged {\n"
+      << "namespace merlin::materialx::" << profile << " {\n"
       << "inline constexpr char kModuleKey[] = \"" << module.key << "\";\n"
       << "inline merlin::MaterialModule Module() {\n"
       << "  merlin::MaterialModule module;\n"
@@ -105,7 +108,8 @@ void Generate(const std::filesystem::path& document_path,
     const std::filesystem::path& data_root,
     std::string renderable_path,
     const std::filesystem::path& output_path,
-    const std::filesystem::path& header_path = {}) {
+    const std::filesystem::path& header_path = {},
+    std::string_view profile = "packaged") {
   merlin::materialx::CompileOptions options;
   options.renderable_path = std::move(renderable_path);
   options.library_search_paths.push_back(data_root);
@@ -122,7 +126,7 @@ void Generate(const std::filesystem::path& document_path,
   }
   WriteFile(output_path, result.module->source);
   if (!header_path.empty()) {
-    WriteFile(header_path, ModuleHeader(*result.module));
+    WriteFile(header_path, ModuleHeader(*result.module, profile));
   }
 }
 
@@ -130,8 +134,15 @@ void Generate(const std::filesystem::path& document_path,
 
 int main(int argc, char** argv) {
   try {
-    if (argc == 7 && std::string_view(argv[1]) == "--module") {
-      Generate(argv[3], argv[2], argv[4], argv[5], argv[6]);
+    if ((argc == 7 || argc == 8) && std::string_view(argv[1]) == "--module") {
+      const std::string_view profile = argc == 8 ? argv[7] : "packaged";
+      if (profile.empty() || std::isdigit(static_cast<unsigned char>(profile.front())) ||
+          !std::ranges::all_of(profile, [](unsigned char c) {
+            return std::isalnum(c) || c == '_';
+          })) {
+        throw std::invalid_argument("material profile must be a C++ namespace identifier");
+      }
+      Generate(argv[3], argv[2], argv[4], argv[5], argv[6], profile);
       return 0;
     }
     if (argc == 6) {
@@ -143,7 +154,7 @@ int main(int argc, char** argv) {
                  "DATA_ROOT PROTOTYPE_DOCUMENT PROTOTYPE_OUTPUT "
                  "STANDARD_DOCUMENT STANDARD_OUTPUT\n"
                  "       merlin-materialx-artifact-generator --module "
-                 "DATA_ROOT DOCUMENT RENDERABLE OUTPUT HEADER\n";
+                 "DATA_ROOT DOCUMENT RENDERABLE OUTPUT HEADER [PROFILE]\n";
     return 1;
   } catch (const std::exception& error) {
     std::cerr << "merlin-materialx-artifact-generator: " << error.what()
