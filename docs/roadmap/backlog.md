@@ -44,6 +44,60 @@ defines the first profile.
 comparisons meet declared tolerances. Unsupported inputs use structured
 fallbacks. Static frames and parameter-only edits reuse compiled pipelines.
 
+### MaterialX coverage through representative samples
+
+**Goal:** Extend the generated Forward path from the existing opaque profiles
+to textured materials used in Hydra hosts. Use the
+[MaterialX example corpus](https://github.com/AcademySoftwareFoundation/MaterialX/tree/main/resources/Materials/Examples)
+for opt-in integration checks and small, self-contained fixtures for required
+tests. Keep material evaluation in MaterialXGenSlang and lighting, coverage,
+passes, and resource ownership in Merlin. See the
+[material function boundary](../design/materialxgenslang-boundary.md) and the
+[support matrix](../reference/support-matrix.md).
+
+1. **Establish the opaque baseline.** Use Standard Surface Default and Plastic,
+   glTF Gold and Plastic, and OpenPBR Default to check equivalent implicit and
+   explicitly authored defaults against the pinned library. Cover empty
+   displacement slots independently from connected displacement. Keep a
+   diagnostic and fallback for unsupported authored values. The glTF Default
+   sample authors `occlusion=0`, which requires occlusion semantics even though
+   the file is named Default.
+2. **Qualify textured glTF PBR in Hydra.** Extend the packaged constant-factor
+   profile first with UV0 base color, roughness/metallic from linear G/B
+   channels, and tangent-space normal maps. Use a minimal fixture derived from
+   BoomBox for this slice, then qualify the original sample with its named
+   outputs, R-channel occlusion for indirect light, sRGB emissive input, and
+   alpha handling according to the effective mode. Exercise the MaterialX
+   document in the compiler and render the USD network from a real glTF asset
+   through the
+   [glTF host session](../../formations/gltf-host-session/README.md).
+   [BoomBox graph](https://github.com/AcademySoftwareFoundation/MaterialX/blob/main/resources/Materials/Examples/GltfPbr/gltf_pbr_boombox.mtlx) ·
+   [glTF material semantics](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#materials)
+3. **Qualify Standard Surface texture graphs and assignments.** Use
+   Greysphere Calibration for `place2d`, `fileprefix`, clamped sampling and
+   color space. Use a reduced Wood Tiled graph for UV repetition and nodegraph
+   outputs. Use the Wood and Brass Look files and Chess Set to check XInclude,
+   explicit material selection, and per-mesh assignment at the host boundary.
+   Use the original Wood and Brass materials to track the remaining specular
+   and coat work. Run the existing USD Open Chess Set gate for regression
+   coverage. [Forward validation](../guides/forward-validation.md#open-chess-set)
+4. **Extend lighting and graph coverage with focused fixtures.** Qualify
+   Standard Surface specular controls and opaque OpenPBR before selecting
+   additional lobes. Use Glass for transmission, Carpaint for coat, and OpenPBR
+   Velvet and Soap Bubble for fuzz and thin film. Use Brick, Marble, and Onyx
+   to scope procedural graph work. Keep UsdPreviewSurface as the Hydra
+   baseline and glTF fallback. Disney Principled and Simple Hair can follow
+   when a host requirement and a reference image justify their shading models.
+
+**Exit for each slice:** Exercise document generation, SPIR-V and Metal
+compilation and reflection, native Forward, and installed Hydra rendering.
+Matching Forward inputs meet the declared image tolerance on Vulkan and Metal.
+A host test checks generated draws, the reason for any fallback, recovery
+after restoring missing resources, and pipeline reuse after factor or texture
+edits. Measure generation, target compilation, first-use and warm rendering
+costs before changing the compilation or caching strategy.
+[Validation guide](../guides/forward-validation.md)
+
 ### v0.19.0 — Static meshlet rendering
 
 The [current roadmap](current.md#v0190--temporal-gaussian-reuse) tracks temporal
