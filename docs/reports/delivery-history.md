@@ -11,6 +11,27 @@ Legend: ✅ done
 
 ---
 
+## v0.18.4 Metal MaterialX verification — 2026-12-06
+
+At `af9d0af`, Core + Metal Release passed all 60 CTests on Apple M3 with
+macOS 15.7.9, Xcode 16.4, Slang 2026.8, and MaterialX 1.39.6. The suite
+covered graph generation, SPIR-V and Metal reflection, all four generated
+native Forward image fixtures, and the installed CMake consumer and Metal
+runtime.
+
+The OpenUSD 26.08 Release build passed all 12 selected Hydra and install-tree
+CTests. With the installed plugin at 801 × 601, Tier 0 and HgiMetal GPU copy
+matched exactly in all 87 handwritten and 92 generated Open Chess Set image
+pairs. Both modes ran 25 of 49 draws with generated Forward in the opt-in
+configuration. A base-weight edit reused the pipeline, and unsupported coat
+and a missing base-color image each switched the board to handwritten Forward.
+Restoring the inputs recovered the original generated image. The Hydra
+build emitted compiler and linker warnings. See the
+[Open Chess Set gate](../guides/forward-validation.md#open-chess-set).
+
+The Vulkan runs at `9a495ad` cover the same source and build configuration
+files. [Vulkan validation and host timing](#generated-forward-timing-in-two-additional-vulkan-host-scenes--2026-12-06)
+
 ## Generated Forward timing in two additional Vulkan host scenes — 2026-12-06
 
 Release builds at `9a495ad` ran on Windows with a Ryzen 9 7950X, an NVIDIA
