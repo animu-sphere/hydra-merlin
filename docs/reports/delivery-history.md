@@ -11,6 +11,27 @@ Legend: ✅ done
 
 ---
 
+## BoomBox in generated Forward — 2026-12-07
+
+The original MaterialX BoomBox and glTF Default documents generate Slang with
+the pinned MaterialX 1.39.6 library. The Default material preserves its
+authored `occlusion=0`. The reduced BoomBox fixture checks named outputs,
+texture filename prefixes, and the generated result and binding layouts.
+The 33 selected Debug tests passed, including the native Vulkan generated
+materials suite. Slang 2026.8 compiled the Hydra profiles for Metal Forward
+and opaque capture, with matching reflected layouts per profile.
+
+On Windows with an RTX A5000 (driver 597.16), OpenUSD 26.08 and
+usdGltfFileFormat 0.18.0, `BoomBox.gltf` used generated Forward for its
+single draw. The 401 × 301 Tier 0 and HgiVulkan GPU-copy RGBA captures matched
+exactly, with 39,595 covered pixels in each mode. The next tagged frame
+created no pipelines or shader modules on either path. The installed fixture
+checked direct and indirect occlusion behavior, sRGB emissive decoding, and
+Preview fallback and recovery after removing normal and emissive images.
+All 13 selected Hydra, lighting, and install tests passed. Native Metal host
+execution remains pending.
+[Forward validation](../guides/forward-validation.md#gltf-pbr-host-gate)
+
 ## Textured glTF PBR in Vulkan Hydra — 2026-12-07
 
 The textured-profile changes based on `c5c3dc5` ran in Release on Windows with

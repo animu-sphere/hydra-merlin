@@ -152,8 +152,11 @@ ctest --test-dir build/vulkan-hydra -C Release \
 
 The self-contained fixture checks generated selection, the UV0 row direction,
 packed channels, normal perturbation, and pipeline reuse across factor and
-file-input edits. A missing normal image must select Preview and emit its
-diagnostic. Restoring the binding must reproduce the original image. CTest
+file-input edits. It checks R-channel occlusion under separate direct and
+indirect lighting configurations and measures sRGB emissive decoding in the
+linear Color AOV. Missing normal or emissive images must
+select Preview and emit diagnostics. Restoring the bindings must reproduce
+the corresponding generated image. CTest
 stages the installed plugin and writes the captures and per-frame telemetry to
 `adapters/merlin-hydra2/usdview-gltf-pbr-install` in the build tree.
 
@@ -161,7 +164,7 @@ For a glTF file-format smoke, make the installed Merlin plugin and the
 [glTF file-format plugin](../../formations/gltf-host-session/README.md)
 discoverable in the same OpenUSD runtime. Set
 `MERLIN_HYDRA2_GENERATED_MATERIALX=1` and use a sample in the opaque profile,
-such as Khronos's `Avocado.gltf`. The
+such as Khronos's `BoomBox.gltf` or `Avocado.gltf`. The
 [`gltf_pbr_usdview_test.py` callback](../../adapters/merlin-hydra2/tests/gltf_pbr_usdview_test.py)
 also accepts a `.gltf` stage and checks generated draw counts and coverage.
 

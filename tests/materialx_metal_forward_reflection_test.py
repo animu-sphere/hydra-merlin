@@ -69,7 +69,8 @@ def verify_pass(path, material, capture):
     assert all(output["type"]["scalarType"] == "uint32" for output in outputs[1:]), path
 
 
-SURFACES = ("standard-surface", "gltf-pbr", "open-pbr", "standard-surface-normalmap")
+SURFACES = ("standard-surface", "gltf-pbr", "open-pbr", "standard-surface-normalmap",
+            "gltf-pbr-boombox-profile")
 
 
 def verify_surface(root, surface):

@@ -21,9 +21,16 @@ float4 ShadeGeneratedForwardSurface(ForwardVertexOutput input, bool front_facing
 #if defined(MERLIN_MATERIAL_FORWARD_SPECULAR)
     draw.feature_mask |= kForwardSpecularFlag;
 #endif
+    float occlusion = 1.0f;
+#if defined(MERLIN_MATERIAL_RESULT_OCCLUSION)
+    occlusion = saturate(evaluated.occlusion);
+#endif
+#if defined(MERLIN_MATERIAL_RESULT_EMISSIVE)
+    constants.emissive_radiance = float4(evaluated.emissive, 0.0f);
+#endif
     return ShadeEvaluatedForward(input, surface, constants,
         float4(evaluated.base_color, input.color.a),
         float2(evaluated.metalness, evaluated.specular_roughness),
         DefaultEmissiveSample(constants), draw, specular_environment,
-        opaque_capture, sample_opaque_scene);
+        opaque_capture, sample_opaque_scene, occlusion);
 }

@@ -23,10 +23,11 @@ std::uint32_t Bits(MaterialInputRequirement value) noexcept {
 // to the enum: a flag added there and forgotten here would otherwise make this
 // check silently stop covering it, which is the one failure mode a checker must
 // not have.
-constexpr std::array<MaterialResultField, 4> kResultFields{
+constexpr std::array kResultFields{
     MaterialResultField::BaseColor, MaterialResultField::Metalness,
     MaterialResultField::SpecularRoughness,
-    MaterialResultField::ShadingNormal};
+    MaterialResultField::ShadingNormal, MaterialResultField::Occlusion,
+    MaterialResultField::Emissive};
 
 constexpr std::array<MaterialInputRequirement, 6> kInputRequirements{
     MaterialInputRequirement::PositionObject,
@@ -419,6 +420,10 @@ std::string_view MaterialResultFieldName(MaterialResultField field) noexcept {
     return "specular-roughness";
   case MaterialResultField::ShadingNormal:
     return "shading-normal";
+  case MaterialResultField::Occlusion:
+    return "occlusion";
+  case MaterialResultField::Emissive:
+    return "emissive";
   }
   return "unknown";
 }

@@ -94,6 +94,11 @@ def _add_textures(shader, directory):
     factor = tint.CreateInput("in2", types.Color3f)
     factor.Set(Gf.Vec3f(1))
     assert shader.GetInput("base_color").ConnectToSource(tinted)
+    alpha_node, alpha = node("alphaChannel", "ND_extract_color4", types.Float)
+    assert alpha_node.CreateInput("in", types.Color4f).ConnectToSource(albedo)
+    alpha_node.CreateInput("index", types.Int).Set(3)
+    assert shader.CreateInput("alpha", types.Float).ConnectToSource(alpha)
+    shader.CreateInput("alpha_cutoff", types.Float).Set(0.75)
 
     packed_file, packed = image("packed", "vector4", types.Float4, packed_rough)
     for name, index in (("roughness", 1), ("metallic", 2)):
@@ -108,7 +113,23 @@ def _add_textures(shader, directory):
     normal_map, out = node("normalMap", "ND_normalmap_float", types.Vector3f)
     assert normal_map.CreateInput("in", types.Vector3f).ConnectToSource(xyz)
     assert shader.CreateInput("normal", types.Vector3f).ConnectToSource(out)
-    return factor, packed_file, packed_metal, normal_file, tilted, flat
+
+    _, occlusion_image = image("occlusionImage", "vector4", types.Float4,
+                               write("occlusion", [(0, 255, 255)] * 2))
+    channel, red = node("occlusionChannel", "ND_extract_vector4", types.Float)
+    assert channel.CreateInput("in", types.Float4).ConnectToSource(occlusion_image)
+    channel.CreateInput("index", types.Int).Set(0)
+    mix, occlusion = node("occlusionStrength", "ND_mix_float", types.Float)
+    assert mix.CreateInput("fg", types.Float).ConnectToSource(red)
+    mix.CreateInput("bg", types.Float).Set(1)
+    strength = mix.CreateInput("mix", types.Float)
+    strength.Set(1)
+
+    glow = write("emissive", [(0, 128, 0)] * 2)
+    emissive_file, emissive = image("emissiveImage", "color3", types.Color3f, glow)
+    emissive_file.GetAttr().SetColorSpace("srgb_texture")
+    return (factor, packed_file, packed_metal, normal_file, tilted, flat,
+            occlusion, strength, emissive, emissive_file, glow)
 
 
 def testUsdviewInputFunction(controller):
@@ -196,7 +217,8 @@ def testUsdviewInputFunction(controller):
         assert polished_metal[0] > rough_metal[0] + 24, (polished_metal, rough_metal)
 
         directory = Path(root).parent
-        factor, packed, metal, normal, tilted, flat = _add_textures(shader, directory)
+        (factor, packed, metal, normal, tilted, flat, occlusion, strength, emissive,
+         emissive_file, glow) = _add_textures(shader, directory)
         capture("gltf-pbr-textured", draws=1)
         baseline = QImage(f"{root}-gltf-pbr-textured{extension}")
         x, y = baseline.width() // 2, baseline.height() // 2
@@ -230,3 +252,26 @@ def testUsdviewInputFunction(controller):
         assert normal.Set(flat)
         restored = warm("gltf-pbr-textured-restored")
         assert restored == baseline
+
+        assert shader.CreateInput("occlusion", Sdf.ValueTypeNames.Float).ConnectToSource(occlusion)
+        assert warm("gltf-pbr-occlusion-direct") == baseline
+        dome = UsdLux.DomeLight.Define(stage, "/GltfProbeDome")
+        dome.CreateIntensityAttr(1)
+        capture("gltf-pbr-occlusion-indirect", draws=1)
+        occluded = QImage(f"{root}-gltf-pbr-occlusion-indirect{extension}")
+        strength.Set(0)
+        indirect = warm("gltf-pbr-occlusion-zero-strength")
+        assert indirect.pixelColor(x, y - 30).red() > occluded.pixelColor(x, y - 30).red() + 12
+
+        controller._stageView.SetRendererSetting("merlin:toneMapping", "none")
+        before = warm("gltf-pbr-emissive-linear-baseline").pixelColor(x, y - 30)
+        assert shader.GetInput("emissive").ConnectToSource(emissive)
+        emissive_baseline = warm("gltf-pbr-emissive")
+        lit = emissive_baseline.pixelColor(x, y - 30)
+        # sRGB 128 decodes to 0.216 in the linear viewport, about 55 RGBA8 steps.
+        assert 53 <= lit.green() - before.green() <= 57, (lit, before)
+        assert lit.red() == before.red() and lit.blue() == before.blue(), (lit, before)
+        assert emissive_file.Set(Sdf.AssetPath(str(directory / "missing-gltf-emissive.png")))
+        capture("gltf-pbr-emissive-fallback", draws=0, channel=1)
+        assert emissive_file.Set(glow)
+        assert warm("gltf-pbr-emissive-restored") == emissive_baseline

@@ -56,10 +56,12 @@ struct SurfaceInputs {
   std::string_view metalness;
   std::string_view roughness;
   std::string_view normal;
+  std::string_view occlusion{};
+  std::string_view emissive{};
 
   auto names() const {
     return std::array{base_weight, std::string_view{"base_color"}, metalness,
-        roughness, normal};
+        roughness, normal, occlusion, emissive};
   }
 };
 
@@ -72,6 +74,7 @@ constexpr SurfaceInputs kSurfaceInputs[] = {
 
 constexpr std::string_view kNormalMapFloat = "ND_normalmap_float";
 constexpr std::string_view kNormalMapVector2 = "ND_normalmap_vector2";
+constexpr std::string_view kGltfNormalMap = "ND_gltf_normalmap_vector3_1_0";
 
 bool IsNormalMapDefinition(std::string_view name) {
   return name == kNormalMapFloat || name == kNormalMapVector2;
@@ -376,6 +379,12 @@ private:
     emitLine("float metalness", stage);
     emitLine("float specular_roughness", stage);
     emitLine("float3 shading_normal", stage);
+    if (!surface_->occlusion.empty()) {
+      emitLine("float occlusion", stage);
+    }
+    if (!surface_->emissive.empty()) {
+      emitLine("float3 emissive", stage);
+    }
     emitScopeEnd(stage, true);
     emitLineBreak(stage);
 
@@ -407,6 +416,12 @@ private:
     emitLine("result.shading_normal = normalize(" + expression(surface_->normal) +
                  ")",
         stage);
+    if (!surface_->occlusion.empty()) {
+      emitLine("result.occlusion = " + expression(surface_->occlusion), stage);
+    }
+    if (!surface_->emissive.empty()) {
+      emitLine("result.emissive = " + expression(surface_->emissive), stage);
+    }
     emitLine("return result", stage);
     emitFunctionBodyEnd(graph, context, stage);
   }
@@ -760,7 +775,7 @@ std::string MakeStateIdentity(std::string_view schema,
 
 std::map<std::string, std::string> FindUnsupportedNodes(
     const mx::ElementPtr& renderable, const mx::NodePtr& surface,
-    const mx::NodePtr& normal_map) {
+    const mx::NodePtr& normal_map, const mx::DocumentPtr& library) {
   static const std::set<std::string_view> supported = {
       "add", "constant", "convert", "extract", "image", "mix", "multiply",
       "normal", "place2d", "texcoord"};
@@ -769,6 +784,16 @@ std::map<std::string, std::string> FindUnsupportedNodes(
     const auto node = element ? element->asA<mx::Node>() : nullptr;
     if (node && node != surface && node != normal_map &&
         !supported.contains(node->getCategory())) {
+      if (surface && surface->getCategory() == "gltf_pbr") {
+        const auto definition = node->getNodeDef();
+        if (definition && definition->getDocument() == library) {
+          const auto& name = definition->getName();
+          if (name == "ND_gltf_colorimage" || name == "ND_gltf_image_color3_color3_1_0" ||
+              name == "ND_gltf_image_vector3_vector3_1_0" || name == "ND_separate3_vector3") {
+            return;
+          }
+        }
+      }
       unsupported.emplace(node->getNamePath(), node->getCategory());
     }
   };
@@ -871,6 +896,17 @@ bool IsEmptyDisplacement(const mx::Input& input) {
          input.getValueString().empty() && !HasAuthoredConnection(input);
 }
 
+bool IsInactiveGltfControl(const mx::Input& input) {
+  // The opaque subset requires zero transmission, iridescence, and clearcoat.
+  // Static controls for those disabled lobes have no effect on the surface.
+  const auto& name = input.getName();
+  return (name == "iridescence_ior" || name == "iridescence_thickness" ||
+             name == "attenuation_distance" || name == "attenuation_color" ||
+             name == "clearcoat_normal") &&
+      !HasAuthoredConnection(input) && !input.hasColorSpace() &&
+      !input.hasUnit() && !input.hasUnitType() && input.getValue() != nullptr;
+}
+
 std::optional<LogicalModuleError> ValidateSurfaceInputs(
     const mx::NodePtr& node, const SurfaceInputs& surface,
     const mx::DocumentPtr& library) {
@@ -889,6 +925,9 @@ std::optional<LogicalModuleError> ValidateSurfaceInputs(
   // Accept equivalent literals on omitted inputs only for stock declarations.
   for (const auto& input : node->getInputs()) {
     if (std::ranges::find(supported, input->getName()) == supported.end() &&
+        !(stock_definition && surface.category == "gltf_pbr" &&
+            (input->getName() == "alpha" || input->getName() == "alpha_cutoff" ||
+                IsInactiveGltfControl(*input))) &&
         (!stock_definition || !IsDeclaredDefault(*input,
                             definition->getActiveInput(input->getName())))) {
       return LogicalModuleError{
@@ -898,6 +937,34 @@ std::optional<LogicalModuleError> ValidateSurfaceInputs(
     }
   }
   return std::nullopt;
+}
+
+void AvoidSurfaceUniformNameCollisions(const mx::NodePtr& surface) {
+  const auto inputs = surface->getNodeDef()->getActiveInputs();
+  std::map<std::string, mx::NodePtr> conflicts;
+  for (const auto& edge : surface->traverseGraph()) {
+    const auto element = edge.getUpstreamElement();
+    const auto node = element ? element->asA<mx::Node>() : nullptr;
+    const auto definition = node ? node->getNodeDef() : nullptr;
+    if (node == surface || !definition) {
+      continue;
+    }
+    for (const auto& input : definition->getActiveInputs()) {
+      const auto uniform = node->getName() + "_" + input->getName();
+      if (std::ranges::any_of(inputs, [&](const auto& surface_input) {
+            return surface_input->getName() == uniform;
+          })) {
+        conflicts.emplace(node->getNamePath(), node);
+        break;
+      }
+    }
+  }
+  // MaterialX publishes upstream inputs as <node>_<input>. Its stock
+  // surface sockets already use bare input names, including disconnected
+  // sockets. Keep them from being reused for an unrelated upstream input.
+  for (const auto& [path, node] : conflicts) {
+    node->setNameGlobal(node->getParent()->createValidChildName("merlin_" + node->getName()));
+  }
 }
 
 mx::FileSearchPath MakeSearchPath(const CompileOptions& options) {
@@ -1037,7 +1104,7 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
     }
 
     const auto renderable_node = renderable->asA<mx::Node>();
-    const SurfaceInputs* surface = nullptr;
+    std::optional<SurfaceInputs> surface;
     if (typed->getType() == "surfaceshader") {
       const auto profile = renderable_node
           ? std::ranges::find(kSurfaceInputs, renderable_node->getCategory(),
@@ -1049,12 +1116,31 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
             "Generated surfaces require standard_surface, gltf_pbr, or open_pbr_surface");
         return result;
       }
-      surface = profile;
+      surface = *profile;
+      if (profile->category == "gltf_pbr") {
+        const auto definition = renderable_node->getNodeDef();
+        const auto uses_input = [&](const char* name) {
+          const auto input = renderable_node->getInput(name);
+          return input && definition && !IsDeclaredDefault(*input, definition->getActiveInput(name));
+        };
+        if (uses_input("occlusion")) {
+          surface->occlusion = "occlusion";
+        }
+        if (uses_input("emissive")) {
+          surface->emissive = "emissive";
+        }
+      }
       if (const auto error = ValidateSurfaceInputs(renderable_node, *surface, library)) {
         AddError(result, error->code, renderable->getNamePath(),
             error->message, renderable_node->getCategory(),
             error->input_name);
         return result;
+      }
+      // The stock alpha mode has been validated as OPAQUE. Its alpha graph
+      // cannot affect coverage and should not introduce shader dependencies.
+      if (profile->category == "gltf_pbr") {
+        renderable_node->removeInput("alpha");
+        renderable_node->removeInput("alpha_cutoff");
       }
     }
 
@@ -1077,11 +1163,20 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
           return result;
         }
       }
-    } else {
+    } else if (!normal_map || surface->category != "gltf_pbr" ||
+        normal_map->getCategory() != "gltf_normalmap") {
       normal_map.reset();
+    } else {
+      const auto definition = normal_map->getNodeDef();
+      if (!definition || definition->getDocument() != library ||
+          definition->getName() != kGltfNormalMap) {
+        AddError(result, DiagnosticCode::UnsupportedNode, normal_map->getNamePath(),
+            "Generated gltf_normalmap requires the MaterialX library nodedef", "gltf_normalmap");
+        return result;
+      }
     }
     const auto unsupported = FindUnsupportedNodes(
-        renderable, surface ? renderable_node : nullptr, normal_map);
+        renderable, surface ? renderable_node : nullptr, normal_map, library);
     for (const auto& [path, category] : unsupported) {
       AddError(result, DiagnosticCode::UnsupportedNode, path,
           "Unsupported MaterialX node category: " + category, category);
@@ -1089,8 +1184,11 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
     if (!unsupported.empty()) {
       return result;
     }
+    if (surface && surface->category == "gltf_pbr") {
+      AvoidSurfaceUniformNameCollisions(renderable_node);
+    }
 
-    auto generator = std::make_shared<MaterialFunctionGenerator>(surface);
+    auto generator = std::make_shared<MaterialFunctionGenerator>(surface ? &*surface : nullptr);
     result.generator_version = generator->getVersion();
     mx::GenContext context(generator);
     context.registerSourceCodeSearchPath(search_path);
@@ -1159,6 +1257,14 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
       AddError(result, error->code, renderable->getNamePath(), error->message,
           {}, error->input_name);
       return result;
+    }
+    if (surface && !surface->occlusion.empty()) {
+      module.source.insert(0, "#define MERLIN_MATERIAL_RESULT_OCCLUSION 1\n");
+      module.logical_module.requirements.results |= MaterialResultField::Occlusion;
+    }
+    if (surface && !surface->emissive.empty()) {
+      module.source.insert(0, "#define MERLIN_MATERIAL_RESULT_EMISSIVE 1\n");
+      module.logical_module.requirements.results |= MaterialResultField::Emissive;
     }
 
     // Generated source and its logical interface encode graph topology and

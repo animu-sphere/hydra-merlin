@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709" fileprefix="example/">
+  <gltf_colorimage name="base" type="multioutput">
+    <input name="file" type="filename" value="base.png" colorspace="srgb_texture" />
+  </gltf_colorimage>
+  <gltf_image name="packed" type="vector3">
+    <input name="file" type="filename" value="packed.png" />
+  </gltf_image>
+  <separate3 name="orm" type="multioutput">
+    <input name="in" type="vector3" nodename="packed" />
+  </separate3>
+  <gltf_normalmap name="normal" type="vector3">
+    <input name="file" type="filename" value="normal.png" />
+  </gltf_normalmap>
+  <gltf_image name="glow" type="color3">
+    <input name="file" type="filename" value="glow.png" colorspace="srgb_texture" />
+  </gltf_image>
+  <gltf_pbr name="surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="base" output="outcolor" />
+    <input name="alpha" type="float" nodename="base" output="outa" />
+    <input name="occlusion" type="float" nodename="orm" output="outx" />
+    <input name="roughness" type="float" nodename="orm" output="outy" />
+    <input name="metallic" type="float" nodename="orm" output="outz" />
+    <input name="normal" type="vector3" nodename="normal" />
+    <input name="emissive" type="color3" nodename="glow" />
+  </gltf_pbr>
+  <surfacematerial name="material" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface" />
+  </surfacematerial>
+</materialx>

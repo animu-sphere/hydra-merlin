@@ -61,6 +61,9 @@ passes, and resource ownership in Merlin. See the
    Default sample, which authors `occlusion=0`, in the occlusion checks. Exercise
    the MaterialX document in the compiler and render the USD network through the
    [glTF host session](../../formations/gltf-host-session/README.md).
+   The compiler, Windows Vulkan host, and Metal target checks are recorded
+   in the [BoomBox evidence](../reports/delivery-history.md#boombox-in-generated-forward--2026-12-07).
+   Native Metal host validation remains pending.
    [BoomBox graph](https://github.com/AcademySoftwareFoundation/MaterialX/blob/main/resources/Materials/Examples/GltfPbr/gltf_pbr_boombox.mtlx) ·
    [glTF material semantics](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#materials)
 2. **Qualify Standard Surface texture graphs and assignments.** Use

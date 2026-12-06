@@ -102,6 +102,7 @@ The boundary fixes the following logical ABI:
 - required geometry inputs and their semantics;
 - the minimum material result (`base_color`, `metalness`,
   `specular_roughness`, and a shading normal);
+- optional glTF PBR results for occlusion and scene-linear emission;
 - parameter and logical texture/sampler layout metadata;
 - module and target-artifact identity;
 - material feature requirements;
@@ -221,13 +222,24 @@ for normal maps, such as an `image` of type `vector3` bound as UNORM.
 The [surface geometry contract](surface-geometry.md) owns the tangent frame
 and facing rules.
 
+The opaque glTF PBR profile also accepts the library's `gltf_colorimage`,
+`gltf_image`, `gltf_normalmap`, and vector3 `separate3` nodes used by
+BoomBox. Named outputs retain their selected channels. OPAQUE mode ignores
+the alpha branch. Static controls for disabled lobes may be authored, as in
+the glTF Default example. MASK and BLEND use the host's fallback.
+
+Forward applies evaluated occlusion to diffuse and specular environment
+lighting and adds direct light and emission independently. The texture
+binder uses sRGB views for authored sRGB base-color and emissive images and
+linear views for packed channels and normal maps.
+
 The following are outside the bounded feature contract:
 
 - full surface-model lighting closures, arbitrary documents, or broad procedural nodes;
 - coat, transmission, subsurface, sheen, anisotropy, displacement, or volume;
 - multiple-UV-set completeness, advanced color management, or production IBL;
-- height-based `bump`, authored `normalmap` frame overrides, alpha and emissive
-  graph outputs, or UV transforms beyond `place2d`;
+- height-based `bump`, authored `normalmap` frame overrides, generated MASK or
+  BLEND coverage, emission outside glTF PBR, or UV transforms beyond `place2d`;
 - asynchronous compilation, prewarming, or pipeline libraries;
 - Visibility Buffer integration;
 - DCC-specific search-path compatibility; or
