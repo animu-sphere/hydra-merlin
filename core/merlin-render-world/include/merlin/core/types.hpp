@@ -327,6 +327,8 @@ enum class MaterialResultField : std::uint32_t {
   Metalness = 1U << 1U,
   SpecularRoughness = 1U << 2U,
   ShadingNormal = 1U << 3U,
+  Occlusion = 1U << 4U,
+  Emissive = 1U << 5U,
 };
 
 [[nodiscard]] constexpr MaterialResultField operator|(
@@ -345,7 +347,8 @@ constexpr MaterialResultField& operator|=(MaterialResultField& lhs,
 // `kAllMaterialInputRequirements`.
 inline constexpr MaterialResultField kAllMaterialResultFields =
     MaterialResultField::BaseColor | MaterialResultField::Metalness |
-    MaterialResultField::SpecularRoughness | MaterialResultField::ShadingNormal;
+    MaterialResultField::SpecularRoughness | MaterialResultField::ShadingNormal |
+    MaterialResultField::Occlusion | MaterialResultField::Emissive;
 
 struct MaterialFeatureRequirements {
   MaterialInputRequirement inputs{MaterialInputRequirement::None};

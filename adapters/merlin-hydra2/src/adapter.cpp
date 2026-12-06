@@ -1254,7 +1254,9 @@ struct ParsedMaterial {
   std::vector<std::string> materialx_unsupported_inputs;
 #ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
   static constexpr std::array gltf_texture_names{
-      "albedo_file", "metallic_roughness_file", "normal_texture_file"};
+      "albedo_file", "metallic_roughness_file", "normal_texture_file",
+      "occlusion_texture_file", "emissive_texture_file"};
+  static constexpr std::size_t gltf_occlusion_slot = 3;
   std::array<ImageInput, gltf_texture_names.size()> gltf_textures;
 #endif
 };
@@ -1754,20 +1756,46 @@ struct GltfPbrFactors {
   float metallic{1.0F};
   float roughness{1.0F};
   float normal_scale{1.0F};
+  float occlusion{1.0F};
+  float occlusion_strength{};
+  merlin::Vec4 emissive{0.0F, 0.0F, 0.0F, 1.0F};
+  merlin::Vec4 emissive_texture_factor{};
 };
+
+const HdMaterialNode2* GltfColorImage(const HdMaterialNode2* node,
+    const HdMaterialNetwork2& network) {
+  if (node != nullptr && node->nodeTypeId == TfToken("ND_convert_color4_color3")) {
+    node = GltfInputNode(network, *node, "in");
+    return node != nullptr && node->nodeTypeId == TfToken("ND_image_color4") ? node : nullptr;
+  }
+  return node != nullptr && node->nodeTypeId == TfToken("ND_image_color3") ? node : nullptr;
+}
+
+const HdMaterialNode2* GltfOcclusionImage(const HdMaterialNetwork2& network,
+    const HdMaterialNode2& surface, float& strength) {
+  const auto* node = GltfInputNode(network, surface, "occlusion");
+  strength = 1.0F;
+  if (node != nullptr && node->nodeTypeId == TfToken("ND_mix_float")) {
+    const auto* background = FindParameter(*node, "bg");
+    const auto* mix = FindParameter(*node, "mix");
+    float bg{};
+    if (background == nullptr || !InputConnections(*node, "bg").empty() ||
+        !ReadScalar(*background, bg) || bg != 1.0F ||
+        mix == nullptr || !InputConnections(*node, "mix").empty() ||
+        !ReadScalar(*mix, strength) || !GltfUnitFactor(strength)) {
+      return nullptr;
+    }
+    node = GltfInputNode(network, *node, "fg");
+  }
+  return GltfChannelImage(network, node, 0);
+}
 
 std::string ReadGltfPbrTextures(const HdMaterialNetwork2& network,
     const HdMaterialNode2& surface, GltfPbrFactors& factors,
     decltype(ParsedMaterial::gltf_textures)& textures) {
-  auto* albedo = ReadGltfImageFactor(network, surface, "base_color",
-      "ND_multiply_color3", factors.base_color, ReadGltfColorFactor);
-  const bool albedo_conversion =
-      albedo != nullptr && albedo->nodeTypeId == TfToken("ND_convert_color4_color3");
-  if (albedo_conversion) {
-    albedo = GltfInputNode(network, *albedo, "in");
-  }
-  if (albedo == nullptr || albedo->nodeTypeId != TfToken(
-          albedo_conversion ? "ND_image_color4" : "ND_image_color3")) {
+  const auto* albedo = GltfColorImage(ReadGltfImageFactor(network, surface, "base_color",
+      "ND_multiply_color3", factors.base_color, ReadGltfColorFactor), network);
+  if (albedo == nullptr) {
     return "glTF base_color requires a UV0 color image and an optional constant factor";
   }
 
@@ -1807,11 +1835,29 @@ std::string ReadGltfPbrTextures(const HdMaterialNetwork2& network,
           normal_conversion ? "ND_image_vector4" : "ND_image_vector3")) {
     return "glTF normalmap requires a UV0 normal image";
   }
-  const std::array images{albedo, metallic, normal_image};
+  const HdMaterialNode2* occlusion = nullptr;
+  if (!InputConnections(surface, "occlusion").empty()) {
+    occlusion = GltfOcclusionImage(network, surface, factors.occlusion_strength);
+    if (occlusion == nullptr) {
+      return "glTF occlusion requires R from a linear UV0 image and an optional constant strength";
+    }
+  }
+  const HdMaterialNode2* emissive = nullptr;
+  if (!InputConnections(surface, "emissive").empty()) {
+    factors.emissive_texture_factor = {1.0F, 1.0F, 1.0F, 1.0F};
+    emissive = GltfColorImage(ReadGltfImageFactor(network, surface, "emissive",
+        "ND_multiply_color3", factors.emissive_texture_factor, ReadGltfColorFactor), network);
+    if (emissive == nullptr) {
+      return "glTF emissive requires a UV0 color image and an optional constant factor";
+    }
+  }
+  const std::array images{albedo, metallic, normal_image, occlusion, emissive};
   for (std::size_t i = 0; i < images.size(); ++i) {
-    if (auto diagnostic = ReadGltfTexture(network, *images[i], textures[i]);
-        !diagnostic.empty()) {
-      return std::string(ParsedMaterial::gltf_texture_names[i]) + ": " + diagnostic;
+    if (images[i] != nullptr) {
+      if (auto diagnostic = ReadGltfTexture(network, *images[i], textures[i]);
+          !diagnostic.empty()) {
+        return std::string(ParsedMaterial::gltf_texture_names[i]) + ": " + diagnostic;
+      }
     }
   }
   return {};
@@ -1836,11 +1882,12 @@ std::string BindGltfPbrMaterial(const HdContainerDataSourceHandle& prim,
   const auto& surface = network.nodes.at(SdfPath(path.GetString()));
   bool textured = false;
   for (const auto& [name, connections] : surface.inputConnections) {
-    if (connections.empty()) {
+    if (connections.empty() || name == TfToken("alpha") || name == TfToken("alpha_cutoff")) {
       continue;
     }
     if (name != TfToken("base_color") && name != TfToken("metallic") &&
-        name != TfToken("roughness") && name != TfToken("normal")) {
+        name != TfToken("roughness") && name != TfToken("normal") &&
+        name != TfToken("occlusion") && name != TfToken("emissive")) {
       return "connected gltf_pbr input " + name.GetString();
     }
     textured = true;
@@ -1862,12 +1909,13 @@ std::string BindGltfPbrMaterial(const HdContainerDataSourceHandle& prim,
       supported = ReadScalar(value, factors.roughness) && GltfUnitFactor(factors.roughness);
     } else if (name == TfToken("alpha_mode")) {
       supported = value.IsHolding<int>() && value.UncheckedGet<int>() == 0;
-    } else if (name == TfToken("occlusion") || name == TfToken("alpha")) {
-      float scalar{};
-      supported = ReadScalar(value, scalar) && scalar == 1.0F;
+    } else if (name == TfToken("occlusion")) {
+      supported = ReadScalar(value, factors.occlusion) && GltfUnitFactor(factors.occlusion);
+    } else if (name == TfToken("alpha") || name == TfToken("alpha_cutoff")) {
+      supported = true;
     } else if (name == TfToken("emissive")) {
-      merlin::Vec4 color{};
-      supported = ReadColor(value, color) && color.x == 0.0F && color.y == 0.0F && color.z == 0.0F;
+      supported = GltfLinearParameter(surface, "colorSpace:emissive") &&
+          ReadGltfColorFactor(value, factors.emissive);
     }
     if (!supported) {
       return "unsupported gltf_pbr input " + name.GetString();
@@ -1875,12 +1923,10 @@ std::string BindGltfPbrMaterial(const HdContainerDataSourceHandle& prim,
   }
 
   const auto& fallback = parsed.material;
-  const auto& emission = fallback.parameters.emissive_radiance;
   if (!parsed.preview_surface || !parsed.diagnostic.empty() ||
       fallback.alpha_mode != merlin::AlphaMode::Opaque || parsed.opacity.texture ||
-      parsed.emissive.texture || emission.x != 0.0F || emission.y != 0.0F || emission.z != 0.0F ||
       merlin::HasMaterialFeature(fallback.features, merlin::MaterialFeature::VertexColor)) {
-    return "gltf_pbr requires an opaque Preview fallback with constant coverage and no emission";
+    return "gltf_pbr requires an opaque Preview fallback with constant coverage";
   }
 
   if (textured) {
@@ -1911,11 +1957,23 @@ std::string BindGltfPbrMaterial(const HdContainerDataSourceHandle& prim,
       entry.values.front() = factors.roughness;
     } else if (entry.name == "mapped_normal_scale") {
       entry.values.front() = merlin::Vec2{factors.normal_scale, factors.normal_scale};
+    } else if (entry.name == "occlusion" || entry.name == "occlusion_factor_in2") {
+      entry.values.front() = factors.occlusion;
+    } else if (entry.name == "occlusion_strength_mix") {
+      entry.values.front() = factors.occlusion_strength;
+    } else if (entry.name == "emissive" || entry.name == "emissive_sum_in2") {
+      entry.values.front() = merlin::Vec3{factors.emissive.x, factors.emissive.y, factors.emissive.z};
+    } else if (entry.name == "tinted_emissive_in2") {
+      const auto& tint = factors.emissive_texture_factor;
+      entry.values.front() = merlin::Vec3{tint.x, tint.y, tint.z};
     }
   }
   std::string record = material.generated_parameters.key;
   for (float value : {factors.base_color.x, factors.base_color.y, factors.base_color.z,
-           factors.metallic, factors.roughness, factors.normal_scale}) {
+           factors.metallic, factors.roughness, factors.normal_scale,
+           factors.occlusion, factors.occlusion_strength, factors.emissive.x,
+           factors.emissive.y, factors.emissive.z, factors.emissive_texture_factor.x,
+           factors.emissive_texture_factor.y, factors.emissive_texture_factor.z}) {
     merlin::AppendIdentityField(record, "value",
         std::to_string(std::bit_cast<std::uint32_t>(value)));
   }
@@ -2895,9 +2953,14 @@ public:
       const auto& previous = entry.gltf_textures[i];
       auto& image = parsed.gltf_textures[i];
       auto& slot = slots[i];
-      slot.binding = AcquireTextureSlotLocked(std::move(image.texture),
-          std::move(image.sampler), true, previous.binding, previous.key, slot.key);
-      const auto& binding = slot.binding.value();
+      if (image.texture) {
+        slot.binding = AcquireTextureSlotLocked(std::move(image.texture),
+            std::move(image.sampler), true, previous.binding, previous.key, slot.key);
+      }
+      // The generated factors neutralize absent optional samples. Reuse a
+      // bound texture with the same encoding class without a second acquisition.
+      const auto& binding = slot.binding ? *slot.binding :
+          slots[i == ParsedMaterial::gltf_occlusion_slot ? 1 : 0].binding.value();
       const auto* name = ParsedMaterial::gltf_texture_names[i];
       resources.entries.push_back({name, merlin::MaterialValueType::CombinedTextureSampler,
           {{binding.texture, binding.sampler}}});

@@ -642,7 +642,8 @@ float4 ShadeForwardSurface(
     MaterialConstants material,
     float4 base_color,
     DrawConstants draw, ForwardSpecularSurface glossy, float3 environment_specular,
-    float3 environment_transmission, float3 emissive_sample, bool opaque_capture = false)
+    float3 environment_transmission, float3 emissive_sample, bool opaque_capture = false,
+    float occlusion = 1.0f)
 {
     float4 shaded = base_color;
     if (material.surface_policy.y != 0.0f)
@@ -675,7 +676,7 @@ float4 ShadeForwardSurface(
             material.diffuse_environment[8].rgb *
                 (0.5462742153f * (x * x - y * y));
         light_scale =
-            material.light_policy.x * max(light_scale, float3(0.0f, 0.0f, 0.0f));
+            (material.light_policy.x * occlusion) * max(light_scale, float3(0.0f, 0.0f, 0.0f));
         uint positional_lights = uint(material.light_policy.w);
 #ifdef MERLIN_FORWARD_SHADOW_MAP
         uint shadow_slot = uint(material.shadow_parameters.x);
@@ -690,7 +691,7 @@ float4 ShadeForwardSurface(
 #endif
         bool has_specular = (draw.feature_mask & kForwardSpecularFlag) != 0u;
         float alpha = glossy.roughness * glossy.roughness;
-        float3 specular = environment_specular;
+        float3 specular = environment_specular * occlusion;
         for (uint slot = 0; slot <= uint(material.light_policy.z); ++slot)
         {
             bool primary = slot == 0u;
@@ -949,7 +950,8 @@ float4 ShadeEvaluatedForward(
     DrawConstants draw,
     Texture2D<float4> specular_environment,
     bool opaque_capture = false,
-    bool sample_opaque_scene = true)
+    bool sample_opaque_scene = true,
+    float occlusion = 1.0f)
 {
     ForwardSpecularSurface glossy = (ForwardSpecularSurface)0;
     float3 environment_specular = float3(0.0f);
@@ -1006,7 +1008,7 @@ float4 ShadeEvaluatedForward(
         }
     }
     float4 shaded = ShadeForwardSurface(surface, material, base_color, draw, glossy,
-        environment_specular, transmitted, emissive_sample, opaque_capture);
+        environment_specular, transmitted, emissive_sample, opaque_capture, occlusion);
     if ((draw.feature_mask & kOpacityTextureFlag) != 0u)
         shaded.a = 1.0f;
     return shaded;

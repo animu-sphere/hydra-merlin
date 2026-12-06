@@ -28,6 +28,13 @@ float4 merlin_materialx_standard_surface_test_fragment(
 #endif
     MaterialResult material = evaluateMaterial(material_inputs);
     float reflected = dot(material.shading_normal, input.normal_world);
-    return float4(material.base_color,
+    float3 color = material.base_color;
+#if defined(MERLIN_MATERIAL_RESULT_OCCLUSION)
+    color *= material.occlusion;
+#endif
+#if defined(MERLIN_MATERIAL_RESULT_EMISSIVE)
+    color += material.emissive;
+#endif
+    return float4(color,
         (material.metalness + material.specular_roughness + reflected) / 3.0f);
 }

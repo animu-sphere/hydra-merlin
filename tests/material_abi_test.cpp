@@ -104,7 +104,8 @@ void VerifyNamesAreStableAndDistinct() {
   constexpr std::array kResults{
       MaterialResultField::BaseColor, MaterialResultField::Metalness,
       MaterialResultField::SpecularRoughness,
-      MaterialResultField::ShadingNormal};
+      MaterialResultField::ShadingNormal, MaterialResultField::Occlusion,
+      MaterialResultField::Emissive};
   names.clear();
   for (const auto field : kResults) {
     assert(names.insert(merlin::MaterialResultFieldName(field)).second);

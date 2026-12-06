@@ -10,6 +10,7 @@
 // its internal header rather than through a compile.
 #include "pass_neutrality.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -142,10 +143,63 @@ void VerifyOpaqueSurfaceDefaults(const char* data_root) {
   assert(!connected_specular);
   assert(FindDiagnostic(connected_specular, DiagnosticCode::UnsupportedInput).input_name == "specular");
 
-  const auto non_default_occlusion = compile("gltf_pbr",
-      R"(<input name="occlusion" type="float" value="0" />)");
-  assert(!non_default_occlusion);
-  assert(FindDiagnostic(non_default_occlusion, DiagnosticCode::UnsupportedInput).input_name == "occlusion");
+  // MaterialX's Default example spells out settings for disabled lobes.
+  const auto non_default_occlusion = compile("gltf_pbr", R"(
+      <input name="occlusion" type="float" value="0" />
+      <input name="iridescence_thickness" type="float" value="300" />
+      <input name="attenuation_distance" type="float" value="100000" />
+      <input name="attenuation_color" type="color3" value="0, 0, 0" />)");
+  assert(non_default_occlusion);
+  const auto& occlusion = non_default_occlusion.module->parameter_defaults.entries;
+  assert(std::ranges::any_of(occlusion, [](const auto& parameter) {
+    return parameter.name == "occlusion" && std::get<float>(parameter.values.front()) == 0.0F;
+  }));
+
+  constexpr auto alpha_node =
+      R"(<constant name="coverage" type="float"><input name="value" type="float" value="0" /></constant>)";
+  constexpr auto alpha_connection = R"(<input name="alpha" type="float" nodename="coverage" />)";
+  const auto opaque = compile("gltf_pbr",
+      std::string(alpha_connection) + R"(<input name="alpha_cutoff" type="float" value="0.25" />)",
+      {}, alpha_node);
+  assert(opaque && opaque.module->module_key == compile("gltf_pbr", {}).module->module_key);
+  const auto mask = compile("gltf_pbr",
+      std::string(alpha_connection) + R"(<input name="alpha_mode" type="integer" value="1" />)",
+      {}, alpha_node);
+  assert(!mask);
+  assert(FindDiagnostic(mask, DiagnosticCode::UnsupportedInput).input_name == "alpha_mode");
+}
+
+void VerifyBoomBoxProfile(const char* document_path, const char* output_path,
+    const char* data_root) {
+  merlin::materialx::CompileOptions options;
+  options.library_search_paths.emplace_back(data_root);
+  const auto result = merlin::materialx::CompileMaterialFunction(ReadFile(document_path), options);
+  for (const auto& diagnostic : result.diagnostics) {
+    std::cerr << diagnostic.element_path << ": " << diagnostic.message << '\n';
+  }
+  assert(result && result.diagnostics.empty());
+  const auto& module = *result.module;
+  assert(module.logical_module.requirements.results == merlin::kAllMaterialResultFields);
+  assert(module.logical_module.requirements.inputs ==
+      (merlin::MaterialInputRequirement::NormalWorld |
+          merlin::MaterialInputRequirement::Texcoord0 |
+          merlin::MaterialInputRequirement::TangentFrame));
+  const auto& resources = module.resource_defaults.entries;
+  assert(resources.size() == 4U);
+  for (const auto file : {"example/base.png", "example/packed.png",
+           "example/normal.png", "example/glow.png"}) {
+    assert(std::ranges::any_of(resources, [file](const auto& resource) {
+      return resource.values.front() == file;
+    }));
+  }
+  for (const auto assignment : {"result.base_color = merlin_base_outcolor",
+           "result.occlusion = orm_outx", "result.specular_roughness = orm_outy",
+           "result.metalness = orm_outz", "result.emissive = glow_out"}) {
+    assert(module.source.find(assignment) != std::string::npos);
+  }
+  std::ofstream output(output_path, std::ios::binary);
+  output << module.source;
+  assert(output);
 }
 
 void VerifyPbrSurface(const char* document_path, const char* output_path,
@@ -280,8 +334,9 @@ void VerifyNormalMap(const char* document_path, const char* output_path,
 } // namespace
 
 int main(int argc, char** argv) {
-  assert(argc == 12);
+  assert(argc == 14);
   VerifyOpaqueSurfaceDefaults(argv[2]);
+  VerifyBoomBoxProfile(argv[12], argv[13], argv[2]);
   VerifyPbrSurface(argv[6], argv[7], argv[2], "gltf_pbr",
       "value=\"0\"", "value=\"1\"", "alpha_mode", 2);
   VerifyPbrSurface(argv[8], argv[9], argv[2], "open_pbr_surface",

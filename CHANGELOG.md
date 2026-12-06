@@ -40,6 +40,9 @@ after its public API and release process are established.
   linear packed roughness and metallic channels, and tangent-space normal
   maps. Factor and texture edits reuse the generated pipeline. A missing
   image selects UsdPreviewSurface until the image binding is restored.
+- Generated opaque glTF PBR evaluates the BoomBox graph's named outputs,
+  R-channel occlusion for indirect light, and sRGB emissive textures.
+  Authored alpha connections are ignored in OPAQUE mode.
 
 ### Fixed
 

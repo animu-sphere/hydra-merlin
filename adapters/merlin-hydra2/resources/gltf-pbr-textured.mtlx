@@ -13,6 +13,14 @@
     <input name="file" type="filename" value="normal.png" />
     <input name="texcoord" type="vector2" nodename="uv" />
   </image>
+  <image name="occlusion_texture" type="vector3">
+    <input name="file" type="filename" value="occlusion.png" />
+    <input name="texcoord" type="vector2" nodename="uv" />
+  </image>
+  <image name="emissive_texture" type="color3">
+    <input name="file" type="filename" value="emissive.png" />
+    <input name="texcoord" type="vector2" nodename="uv" />
+  </image>
   <extract name="metallic_channel" type="float">
     <input name="in" type="vector3" nodename="metallic_roughness" />
     <input name="index" type="integer" value="2" />
@@ -21,6 +29,27 @@
     <input name="in" type="vector3" nodename="metallic_roughness" />
     <input name="index" type="integer" value="1" />
   </extract>
+  <extract name="occlusion_channel" type="float">
+    <input name="in" type="vector3" nodename="occlusion_texture" />
+    <input name="index" type="integer" value="0" />
+  </extract>
+  <mix name="occlusion_strength" type="float">
+    <input name="fg" type="float" nodename="occlusion_channel" />
+    <input name="bg" type="float" value="1" />
+    <input name="mix" type="float" value="1" />
+  </mix>
+  <multiply name="occlusion_factor" type="float">
+    <input name="in1" type="float" nodename="occlusion_strength" />
+    <input name="in2" type="float" value="1" />
+  </multiply>
+  <multiply name="tinted_emissive" type="color3">
+    <input name="in1" type="color3" nodename="emissive_texture" />
+    <input name="in2" type="color3" value="1, 1, 1" />
+  </multiply>
+  <add name="emissive_sum" type="color3">
+    <input name="in1" type="color3" nodename="tinted_emissive" />
+    <input name="in2" type="color3" value="0, 0, 0" />
+  </add>
   <multiply name="tinted_albedo" type="color3">
     <input name="in1" type="color3" nodename="albedo" />
     <input name="in2" type="color3" value="1, 1, 1" />
@@ -42,5 +71,7 @@
     <input name="metallic" type="float" nodename="metallic_factor" />
     <input name="roughness" type="float" nodename="roughness_factor" />
     <input name="normal" type="vector3" nodename="mapped_normal" />
+    <input name="occlusion" type="float" nodename="occlusion_factor" />
+    <input name="emissive" type="color3" nodename="emissive_sum" />
   </gltf_pbr>
 </materialx>
