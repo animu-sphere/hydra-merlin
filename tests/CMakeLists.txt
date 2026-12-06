@@ -563,7 +563,7 @@ if(TARGET Merlin::MaterialX)
         set(artifact "${CMAKE_CURRENT_BINARY_DIR}/materialx-forward-${surface}.spv")
         add_test(NAME merlin-materialx-${surface}-vulkan-forward-compile
           COMMAND "${MERLIN_MATERIALX_TEST_SLANGC}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/vulkan-forward-standard-surface-wrapper.slang"
+            "${PROJECT_SOURCE_DIR}/backend/merlin-vulkan/shaders/forward-materialx-vulkan.slang"
             "-DMERLIN_MATERIAL_MODULE=\"materialx-${surface}.slang\""
             -I "${CMAKE_CURRENT_BINARY_DIR}"
             -I "${_merlin_materialx_artifact_source_dir}"

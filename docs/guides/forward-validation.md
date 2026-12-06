@@ -283,14 +283,17 @@ images without a GPU. The native `merlin-vulkan-output-*` and
 `merlin-metal-forward-lighting` tests check opacity against the color, depth,
 primId and instanceId outputs.
 
-With the [Metal Hydra generated libraries](build-and-install.md#generated-materialx-for-metal-hydra)
-packaged, the `merlin-hydra2-forward-chess-generated-*` cases use the installed
-plugin and opt in to generated Forward. They check that the authored board
-uses the generated pipeline, that a base-weight edit reuses it, and that an
-unsupported coat input or missing board image selects handwritten Forward.
+With the [Hydra generated artifacts](build-and-install.md#generated-materialx-for-hydra)
+packaged, the `merlin-hydra2-forward-chess-generated-*` cases opt in to
+generated Forward in the installed Vulkan or Metal plugin. They check that
+the authored board uses the generated pipeline, that a base-weight edit
+reuses it, and that an unsupported coat input or missing board image selects
+handwritten Forward.
 Restoring the authored input must restore the generated draw and its original
 image. The JSON evidence includes the channel error against the handwritten
-board, the first generated frame, and median warm backend and GPU times.
+board, the first generated frame, and median warm backend and GPU times. When
+the native Hgi bridge is available, CTest also compares the generated captures
+between Tier 0 and Hgi GPU copy.
 
 ## Metal host gates
 

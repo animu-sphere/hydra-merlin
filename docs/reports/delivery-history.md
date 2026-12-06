@@ -11,6 +11,32 @@ Legend: ✅ done
 
 ---
 
+## Generated Standard Surface in Vulkan Hydra — 2026-12-06
+
+The Vulkan Hydra changes on `20e8ccf` ran in Release on Windows with an
+NVIDIA RTX A5000 (driver 597.16), Vulkan SDK 1.4.350, Slang 2026.8, and
+OpenUSD 26.08. The installed usdview plugin loaded the Standard Surface
+SPIR-V generated with the MaterialX 1.39.6 compiler.
+
+At 801 × 601, 25 of 49 Open Chess Set draws used generated Forward. All 92
+generated image pairs matched exactly between Tier 0 and HgiVulkan GPU copy.
+Each generated baseline differed from its handwritten run at one pixel, by
+at most two 8-bit channel levels. A base-weight edit reused the pipeline.
+Unsupported coat and a missing base color image each selected handwritten
+Forward for the board and logged a reason. Restoring the inputs recovered
+the generated draw and its original image.
+
+| Presentation | First generated frame backend / GPU | Warm median backend / GPU |
+| --- | --- | --- |
+| Tier 0 | 774.8 ms / 1.12 ms | 4.35 ms / 1.43 ms |
+| HgiVulkan GPU copy | 484.2 ms / 33.93 ms | 3.27 ms / 1.21 ms |
+
+Each warm median covers 18 frames. The first frames recorded seven pipeline
+creations and three shader module cache misses across the scene. GPU Scene
+updates took 347–363 ms in those frames. Warm frames, the weight edit, and
+restoration reused the pipelines and shader modules. See the
+[validation procedure](../guides/forward-validation.md#open-chess-set).
+
 ## Generated Standard Surface in Metal Hydra — 2026-12-06
 
 The local changes on `3234bd4` ran in Release on Apple M3, macOS 15.7.9,
