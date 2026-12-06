@@ -10,6 +10,9 @@ after its public API and release process are established.
 
 ### Added
 
+- The [glTF host session](formations/gltf-host-session/README.md) opens
+  `.gltf` and `.glb` directly in usdview with Merlin using the pinned
+  usd-gltf-plugins v0.18.0 Lookdev package on Windows.
 - MaterialXGenSlang evaluates Standard Surface image UV placement through
   `place2d`, including both transform orders. Editing placement values reuses
   the generated module and its Vulkan Forward pipeline.
