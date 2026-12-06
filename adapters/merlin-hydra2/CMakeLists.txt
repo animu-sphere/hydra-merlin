@@ -65,9 +65,7 @@ elseif(TARGET Merlin::Metal)
     MERLIN_HYDRA2_ENABLE_METAL=1
   )
 endif()
-if(TARGET Merlin::Metal AND NOT TARGET Merlin::Vulkan)
-  include("${CMAKE_CURRENT_SOURCE_DIR}/generated-material.cmake")
-endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/generated-material.cmake")
 if(MERLIN_ENABLE_HGI_VULKAN_BRIDGE)
   target_compile_definitions(merlin-hydra2-runtime PRIVATE
     MERLIN_HYDRA2_ENABLE_HGI_VULKAN_BRIDGE=1
@@ -166,8 +164,8 @@ install(TARGETS hdMerlin
 )
 install(FILES "${_merlin_hydra_plugin_info}"
   DESTINATION "${_merlin_hydra_install_dir}/resources")
-if(_merlin_hydra_material_libraries)
-  install(FILES ${_merlin_hydra_material_libraries}
+if(_merlin_hydra_material_artifacts)
+  install(FILES ${_merlin_hydra_material_artifacts}
     DESTINATION "${_merlin_hydra_install_dir}/materialx")
 endif()
 if(TARGET Merlin::Vulkan)
@@ -856,13 +854,15 @@ if(MERLIN_BUILD_TESTS)
       endif()
     endif()
     if(TARGET Merlin::Vulkan AND TARGET hgiVulkan)
-      foreach(_merlin_forward_fixture IN ITEMS scene chess)
+      foreach(_merlin_forward_fixture IN ITEMS scene chess chess-generated)
         if(NOT _merlin_forward_fixture IN_LIST _merlin_forward_fixtures)
           continue()
         endif()
         set(_merlin_forward_comparison_args --forward-${_merlin_forward_fixture}-only)
         if(_merlin_forward_fixture STREQUAL "scene")
           set(_merlin_forward_comparison_args ${_merlin_forward_scene_comparison_args})
+        elseif(_merlin_forward_fixture STREQUAL "chess-generated")
+          set(_merlin_forward_comparison_args --forward-chess-only)
         endif()
         add_test(
           NAME merlin-hydra2-forward-${_merlin_forward_fixture}-comparison

@@ -390,11 +390,13 @@ before drawing the generated material into either pass. An unavailable library
 or required pipeline selects handwritten Forward for both passes and records
 the recovery with the draw's material diagnostics.
 
-The Metal Hydra adapter can map a normalized Standard Surface profile to a
+The Hydra adapter can map a normalized Standard Surface profile to a
 packaged module. It shares the handwritten path's resolved UV0 textures and
 samplers and keeps the handwritten descriptor available for fallback. It
 uses the compiler's logical module and defaults, and registers the concrete
-layout from the composed Metal fragments. The host records a fallback when
+layout from the composed backend fragments. Vulkan uses conventional descriptors
+for this profile and selects opaque capture through the Forward specialization
+constant. The host records a fallback when
 an input cannot be represented by the profile. Edits to the bound values
 and resources keep the packaged module identity.
 

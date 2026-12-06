@@ -969,11 +969,11 @@ bool RegressionCoverageRequested() {
 #endif
 }
 
-bool ValidationRequested() {
+bool EnvironmentFlagEnabled(const char* name) {
 #ifdef _WIN32
   char* value{};
   std::size_t size{};
-  if (_dupenv_s(&value, &size, "MERLIN_HYDRA2_ENABLE_VALIDATION") != 0 ||
+  if (_dupenv_s(&value, &size, name) != 0 ||
       value == nullptr) {
     return false;
   }
@@ -981,7 +981,7 @@ bool ValidationRequested() {
   std::free(value);
   return result;
 #else
-  const char* value = std::getenv("MERLIN_HYDRA2_ENABLE_VALIDATION");
+  const char* value = std::getenv(name);
   return value != nullptr && std::string_view(value) == "1";
 #endif
 }
@@ -1289,11 +1289,6 @@ bool MaterialFeaturesEqual(const merlin::MaterialDescriptor& lhs,
 }
 
 #ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
-bool GeneratedMaterialRequested() {
-  const char* value = std::getenv("MERLIN_HYDRA2_GENERATED_MATERIALX");
-  return value != nullptr && std::string_view(value) == "1";
-}
-
 std::string GeneratedMaterialRejection(const ParsedMaterial& parsed) {
   if (!parsed.diagnostic.empty()) {
     return parsed.diagnostic;
@@ -2204,7 +2199,8 @@ public:
       std::shared_ptr<HdMerlinHgiMetalBridge> hgi_metal_bridge = {})
       :
 #ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
-        generated_material_requested_(!backend && GeneratedMaterialRequested()),
+        generated_material_requested_(!backend &&
+            EnvironmentFlagEnabled("MERLIN_HYDRA2_GENERATED_MATERIALX")),
 #endif
         renderer_(std::move(backend)),
         hgi_vulkan_bridge_(std::move(hgi_vulkan_bridge)),
@@ -2908,11 +2904,23 @@ public:
     }
 
     if (!renderer_) {
-      const bool validation_requested = ValidationRequested();
+      const bool validation_requested =
+          EnvironmentFlagEnabled("MERLIN_HYDRA2_ENABLE_VALIDATION");
 #ifdef MERLIN_HYDRA2_ENABLE_VULKAN
       const auto shader_dir =
           PluginDirectory() / merlin::vulkan::shader_abi::ArtifactDirectory();
       merlin::vulkan::BackendFactoryOptions factory_options;
+#ifdef MERLIN_HYDRA2_GENERATED_MATERIAL
+      if (generated_material_requested_) {
+        merlin::vulkan::GeneratedMaterialArtifact artifact;
+        artifact.module_key = merlin::materialx::packaged::kModuleKey;
+        artifact.fragment = PluginDirectory() / "materialx" / "forward.spv";
+        merlin::materialx::packaged::SetVulkanLayout(artifact);
+        factory_options.renderer.generated_material_artifacts.push_back(std::move(artifact));
+        factory_options.renderer.descriptor_backend =
+            merlin::vulkan::DescriptorBackendRequest::Conventional;
+      }
+#endif
       if (hgi_vulkan_bridge_) {
         if (const auto borrowed = hgi_vulkan_bridge_->BorrowedContext()) {
           factory_options.renderer.borrowed_context =
@@ -3267,7 +3275,7 @@ public:
     latest_viewport_frame_.lights = snapshot->lights.size();
     latest_viewport_frame_.available = true;
     const auto renderer_statistics = renderer_->statistics();
-    if (ValidationRequested() &&
+    if (EnvironmentFlagEnabled("MERLIN_HYDRA2_ENABLE_VALIDATION") &&
         renderer_statistics.validation_messages != 0) {
       throw std::runtime_error("backend validation reported Hydra warnings");
     }

@@ -1,6 +1,3 @@
-#ifndef MERLIN_MATERIAL_MODULE
-#define MERLIN_MATERIAL_MODULE "materialx-standard-surface.slang"
-#endif
 #define MERLIN_FORWARD_SCENE_SET 1
 #include "forward-common.slang"
 #include MERLIN_MATERIAL_MODULE
