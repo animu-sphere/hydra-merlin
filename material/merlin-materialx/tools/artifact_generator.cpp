@@ -114,6 +114,7 @@ void Generate(const std::filesystem::path& document_path,
   options.renderable_path = std::move(renderable_path);
   options.library_search_paths.push_back(data_root);
   options.source_document = document_path.filename().string();
+  options.document_directory = std::filesystem::absolute(document_path).parent_path();
   const auto result = merlin::materialx::CompileMaterialFunction(
       ReadFile(document_path), options);
   if (!result) {

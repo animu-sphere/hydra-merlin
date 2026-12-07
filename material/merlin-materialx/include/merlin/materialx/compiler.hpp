@@ -129,6 +129,10 @@ struct CompileOptions {
   // diagnostics a source. A host-absolute path would make the diagnostic
   // unreproducible, so callers pass an asset-relative or logical name.
   std::string source_document;
+
+  // Directory containing the XML document, searched first for relative
+  // XIncludes. Material identity is independent of this path.
+  std::filesystem::path document_directory;
 };
 
 struct CompileResult {

@@ -62,7 +62,9 @@ passes, and resource ownership in Merlin. See the
    explicit material selection, and per-mesh assignment at the host boundary.
    Use the original Wood and Brass materials to track the remaining specular
    and coat work. Run the existing USD Open Chess Set gate for regression
-   coverage. [Forward validation](../guides/forward-validation.md#open-chess-set)
+   coverage. Metal execution and OpenUSD Look composition now have dedicated
+   checks. Native Vulkan execution of the calibration and reduced Wood graphs
+   remains open. [Forward validation](../guides/forward-validation.md#standard-surface-texture-graphs-and-look-bindings)
 2. **Extend lighting and graph coverage with focused fixtures.** Qualify
    Standard Surface specular controls and opaque OpenPBR before selecting
    additional lobes. Use Glass for transmission, Carpaint for coat, and OpenPBR

@@ -420,6 +420,8 @@ if(TARGET Merlin::MaterialX)
       "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface-normalmap.slang"
       "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/gltf-pbr-boombox-profile.mtlx"
       "${CMAKE_CURRENT_BINARY_DIR}/materialx-gltf-pbr-boombox-profile.slang"
+      "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx"
+      "${CMAKE_CURRENT_BINARY_DIR}"
   )
   set_tests_properties(merlin-materialx-compiler PROPERTIES
     LABELS "materials;materialx;shader"
@@ -505,7 +507,8 @@ if(TARGET Merlin::MaterialX)
       FIXTURES_SETUP merlin-materialx-target-artifacts
     )
 
-    foreach(surface IN ITEMS standard-surface gltf-pbr open-pbr standard-surface-normalmap gltf-pbr-boombox-profile)
+    foreach(surface IN ITEMS standard-surface gltf-pbr open-pbr standard-surface-normalmap
+        gltf-pbr-boombox-profile standard-surface-calibration standard-surface-wood)
       foreach(target IN ITEMS spirv metal)
         if(target STREQUAL "spirv")
           set(extension spv)
@@ -609,7 +612,9 @@ if(TARGET Merlin::MaterialX)
             "${_merlin_materialx_artifact_source_dir}/standard-surface.mtlx"
             "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/gltf-pbr.mtlx"
             "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/open-pbr.mtlx"
-            "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/standard-surface-normalmap.mtlx")
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/standard-surface-normalmap.mtlx"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/standard-surface-calibration.mtlx"
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/standard-surface-wood.mtlx")
         # Shader instrumentation perturbs the handwritten argument-buffer
         # normal sample on macOS 15. Keep API validation on for image parity.
         set_tests_properties(merlin-metal-generated-material PROPERTIES
@@ -648,6 +653,12 @@ if(TARGET Merlin::MaterialX)
         "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/gltf-pbr-boombox-profile.mtlx"
         "${CMAKE_CURRENT_BINARY_DIR}/materialx-gltf-pbr-boombox-profile.spv.reflection.json"
         "${CMAKE_CURRENT_BINARY_DIR}/materialx-gltf-pbr-boombox-profile.metal.reflection.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/standard-surface-calibration.mtlx"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface-calibration.spv.reflection.json"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface-calibration.metal.reflection.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/data/materialx/standard-surface-wood.mtlx"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface-wood.spv.reflection.json"
+        "${CMAKE_CURRENT_BINARY_DIR}/materialx-standard-surface-wood.metal.reflection.json"
     )
     set_tests_properties(merlin-material-target-reflection PROPERTIES
       LABELS "materials;materialx;abi;shader;spirv;metal"

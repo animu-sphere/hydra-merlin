@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<materialx version="1.39" xmlns:xi="http://www.w3.org/2001/XInclude">
+  <xi:include href="standard-surface-wood.mtlx" />
+  <xi:include href="standard-surface-calibration.mtlx" />
+  <collection name="preview_geometry" includegeom="/Preview_Mesh" />
+  <collection name="calibration_geometry" includegeom="/Calibration_Mesh" />
+  <look name="Wood_Look">
+    <materialassign name="preview" collection="preview_geometry" material="Wood" />
+    <materialassign name="calibration" collection="calibration_geometry" material="Calibration" />
+  </look>
+</materialx>

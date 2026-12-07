@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -143,6 +144,19 @@ void VerifyOpaqueSurfaceDefaults(const char* data_root) {
   assert(!connected_specular);
   assert(FindDiagnostic(connected_specular, DiagnosticCode::UnsupportedInput).input_name == "specular");
 
+  constexpr auto scatter_control = R"(<input name="subsurface_color" type="color3" nodename="scatter" />)";
+  constexpr auto scatter_graph = R"(<constant name="scatter" type="color3">
+      <input name="value" type="color3" value="0.1, 0.8, 0.2" />
+    </constant>)";
+  const auto with_inactive_scatter = compile("standard_surface",
+      std::string(scatter_control) + R"(<input name="subsurface" type="float" value="0" />)", {}, scatter_graph);
+  assert(with_inactive_scatter && with_inactive_scatter.diagnostics.empty());
+  assert(with_inactive_scatter.module->module_key == compile("standard_surface", {}).module->module_key);
+  const auto with_active_scatter = compile("standard_surface",
+      std::string(scatter_control) + R"(<input name="subsurface" type="float" value="0.5" />)", {}, scatter_graph);
+  assert(!with_active_scatter);
+  assert(FindDiagnostic(with_active_scatter, DiagnosticCode::UnsupportedInput).input_name == "subsurface_color");
+
   // MaterialX's Default example spells out settings for disabled lobes.
   const auto non_default_occlusion = compile("gltf_pbr", R"(
       <input name="occlusion" type="float" value="0" />
@@ -200,6 +214,102 @@ void VerifyBoomBoxProfile(const char* document_path, const char* output_path,
   std::ofstream output(output_path, std::ios::binary);
   output << module.source;
   assert(output);
+}
+
+void VerifyStandardSurfaceGraphs(const std::filesystem::path& fixture_dir,
+    const std::filesystem::path& output_dir, const std::filesystem::path& data_root) {
+  using merlin::materialx::DiagnosticCode;
+  merlin::materialx::CompileOptions options;
+  options.library_search_paths.push_back(data_root);
+  const auto compile = [&](const std::filesystem::path& path, std::string_view renderable = {}) {
+    options.document_directory = path.parent_path();
+    options.source_document = path.filename().string();
+    options.renderable_path = renderable;
+    const auto xml = ReadFile(path.string().c_str());
+    const auto start = std::chrono::steady_clock::now();
+    auto result = merlin::materialx::CompileMaterialFunction(xml, options);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    std::cout << options.source_document << ' ' << renderable << " generation_ms="
+              << std::chrono::duration<double, std::milli>(elapsed).count() << '\n';
+    return result;
+  };
+  const auto has_file = [](const auto& result, std::string_view filename) {
+    assert(result && result.diagnostics.empty());
+    return std::ranges::any_of(result.module->resource_defaults.entries, [&](const auto& resource) {
+      return resource.values.front() == filename;
+    });
+  };
+  const auto look = fixture_dir / "standard-surface-look.mtlx";
+  assert(HasDiagnostic(compile(look), DiagnosticCode::AmbiguousRenderable));
+  assert(HasDiagnostic(compile(look, "Wood_Look"), DiagnosticCode::UnsupportedRenderable));
+  assert(HasDiagnostic(compile(look, "Absent"), DiagnosticCode::RenderableNotFound));
+  const auto missing_include = merlin::materialx::CompileMaterialFunction(
+      R"(<materialx version="1.39" xmlns:xi="http://www.w3.org/2001/XInclude">
+           <xi:include href="merlin-missing-standard-surface.mtlx" />
+         </materialx>)", options);
+  assert(HasDiagnostic(missing_include, DiagnosticCode::MissingInclude));
+
+  struct GraphCase {
+    std::string_view document;
+    std::string_view material;
+    std::string_view image_file;
+    std::string_view uv_parameter;
+    float uv_scale;
+  };
+  for (const auto& graph : {
+      GraphCase{"standard-surface-calibration", "Calibration", "calibration/patch.png", "placement_scale", 0.21F},
+      GraphCase{"standard-surface-wood", "Wood", "wood/albedo.png", "albedo_uvtiling", 4.0F}}) {
+    const auto stem = std::string(graph.document);
+    const auto direct = compile(fixture_dir / (stem + ".mtlx"));
+    const auto selected = compile(look, graph.material);
+    assert(has_file(direct, graph.image_file) && has_file(selected, graph.image_file));
+    assert(direct.module->module_key == selected.module->module_key);
+    assert(direct.module->instance_key == selected.module->instance_key);
+    assert(direct.module->resource_key == selected.module->resource_key);
+    const auto& defaults = selected.module->parameter_defaults.entries;
+    const auto scale = std::ranges::find(defaults, graph.uv_parameter, &merlin::MaterialParameterValueEntry::name);
+    assert(scale != defaults.end());
+    const auto xy = std::get<merlin::Vec2>(scale->values.front());
+    assert(xy.x == graph.uv_scale && xy.y == graph.uv_scale);
+    if (graph.material == "Calibration") {
+      for (const auto* name : {"albedo_uaddressmode", "albedo_vaddressmode"}) {
+        const auto mode = std::ranges::find(defaults, name, &merlin::MaterialParameterValueEntry::name);
+        assert(mode != defaults.end() && std::get<std::int32_t>(mode->values.front()) == 1);
+      }
+    } else {
+      assert(has_file(selected, "wood/roughness.png"));
+      assert(selected.module->source.find("result.specular_roughness = roughness_out") != std::string::npos);
+    }
+    std::ofstream output(output_dir / ("materialx-" + stem + ".slang"), std::ios::binary);
+    output << selected.module->source;
+    assert(output);
+  }
+
+  const auto samples = data_root / "resources/Materials/Examples/StandardSurface";
+  if (!std::filesystem::is_directory(samples)) {
+    return;
+  }
+  const auto calibration = compile(samples / "standard_surface_greysphere_calibration.mtlx");
+  assert(has_file(calibration, "../../../Images/greysphere_calibration.png"));
+  for (const std::string material : {"wood", "brass"}) {
+    const auto stem = material + "_tiled.mtlx";
+    const auto sample_look = samples / ("standard_surface_look_" + stem);
+    assert(HasDiagnostic(compile(sample_look), DiagnosticCode::AmbiguousRenderable));
+    const auto included = compile(sample_look, "Greysphere_Calibration");
+    assert(has_file(included, "../../../Images/greysphere_calibration.png"));
+    const auto name = material == "wood" ? "Tiled_Wood" : "Tiled_Brass";
+    for (const auto& result : {compile(sample_look, name), compile(samples / ("standard_surface_" + stem), name)}) {
+      assert(FindDiagnostic(result, DiagnosticCode::UnsupportedInput).input_name == "specular");
+    }
+  }
+  const auto chess = samples / "standard_surface_chess_set.mtlx";
+  assert(HasDiagnostic(compile(chess), DiagnosticCode::AmbiguousRenderable));
+  const auto board = compile(chess, "M_Chessboard");
+  const auto bishop = compile(chess, "M_Bishop_B");
+  assert(has_file(board, "chess_set/chessboard_base_color.jpg"));
+  assert(has_file(bishop, "chess_set/bishop_black_base_color.jpg"));
+  assert(board.module->resource_key != bishop.module->resource_key);
+  assert(FindDiagnostic(compile(chess, "M_King_W"), DiagnosticCode::UnsupportedInput).input_name == "subsurface");
 }
 
 void VerifyPbrSurface(const char* document_path, const char* output_path,
@@ -334,9 +444,10 @@ void VerifyNormalMap(const char* document_path, const char* output_path,
 } // namespace
 
 int main(int argc, char** argv) {
-  assert(argc == 14);
+  assert(argc == 16);
   VerifyOpaqueSurfaceDefaults(argv[2]);
   VerifyBoomBoxProfile(argv[12], argv[13], argv[2]);
+  VerifyStandardSurfaceGraphs(argv[14], argv[15], argv[2]);
   VerifyPbrSurface(argv[6], argv[7], argv[2], "gltf_pbr",
       "value=\"0\"", "value=\"1\"", "alpha_mode", 2);
   VerifyPbrSurface(argv[8], argv[9], argv[2], "open_pbr_surface",

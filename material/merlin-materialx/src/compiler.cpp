@@ -784,6 +784,15 @@ std::map<std::string, std::string> FindUnsupportedNodes(
     const auto node = element ? element->asA<mx::Node>() : nullptr;
     if (node && node != surface && node != normal_map &&
         !supported.contains(node->getCategory())) {
+      if (surface && surface->getCategory() == "standard_surface" &&
+          node->getCategory() == "tiledimage") {
+        const auto definition = node->getNodeDef();
+        if (definition && definition->getDocument() == library &&
+            (definition->getName() == "ND_tiledimage_color3" ||
+                definition->getName() == "ND_tiledimage_float")) {
+          return;
+        }
+      }
       if (surface && surface->getCategory() == "gltf_pbr") {
         const auto definition = node->getNodeDef();
         if (definition && definition->getDocument() == library) {
@@ -922,8 +931,18 @@ std::optional<LogicalModuleError> ValidateSurfaceInputs(
         "Generated " + node->getCategory() + " requires the MaterialX library nodedef '" +
             std::string(surface.node_definition) + "'"};
   }
+  const auto subsurface = node->getInput("subsurface");
+  const bool inactive_subsurface = stock_definition &&
+      surface.category == "standard_surface" &&
+      (!subsurface || IsDeclaredDefault(*subsurface, definition->getActiveInput("subsurface")));
   // Accept equivalent literals on omitted inputs only for stock declarations.
   for (const auto& input : node->getInputs()) {
+    if (inactive_subsurface && input->getName().starts_with("subsurface_") &&
+        definition->getActiveInput(input->getName())) {
+      // The authored graph may wire texture data into a disabled lobe.
+      node->removeInput(input->getName());
+      continue;
+    }
     if (std::ranges::find(supported, input->getName()) == supported.end() &&
         !(stock_definition && surface.category == "gltf_pbr" &&
             (input->getName() == "alpha" || input->getName() == "alpha_cutoff" ||
@@ -1034,7 +1053,14 @@ CompileResult CompileMaterialFunction(std::string_view document_xml,
 
     auto document = mx::createDocument();
     try {
-      mx::readFromXmlString(document, std::string(document_xml), search_path);
+      auto document_search_path = search_path;
+      if (!options.document_directory.empty()) {
+        document_search_path.prepend(mx::FilePath(options.document_directory.generic_string()));
+      }
+      mx::readFromXmlString(document, std::string(document_xml), document_search_path);
+    } catch (const mx::ExceptionFileMissing& error) {
+      AddError(result, DiagnosticCode::MissingInclude, {}, error.what());
+      return result;
     } catch (const mx::ExceptionParseError& error) {
       AddError(result, DiagnosticCode::InvalidDocument, {}, error.what());
       return result;

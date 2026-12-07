@@ -400,6 +400,22 @@ if(MERLIN_BUILD_TESTS)
   endif()
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND AND IS_DIRECTORY "${_merlin_pxr_root}/lib/python/pxr")
+    set(_merlin_look_examples
+      "${MERLIN_HYDRA2_MATERIALX_DATA_ROOT}/resources/Materials/Examples/StandardSurface")
+    if(NOT MERLIN_HYDRA2_MATERIALX_DATA_ROOT OR NOT IS_DIRECTORY "${_merlin_look_examples}")
+      unset(_merlin_look_examples)
+    endif()
+    add_test(NAME merlin-hydra2-materialx-look
+      COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/materialx_look_test.py"
+        "${PROJECT_SOURCE_DIR}/tests/data/materialx/standard-surface-look.mtlx"
+        ${_merlin_look_examples})
+    set_tests_properties(merlin-hydra2-materialx-look PROPERTIES
+      LABELS "hydra;materialx" TIMEOUT 30 SKIP_RETURN_CODE 77
+      ENVIRONMENT_MODIFICATION
+        "PYTHONPATH=path_list_prepend:${_merlin_pxr_root}/lib/python;PATH=path_list_prepend:${_merlin_pxr_root}/bin;PATH=path_list_prepend:${_merlin_pxr_root}/lib")
+  endif()
   find_program(MERLIN_TESTUSDVIEW_SCRIPT testusdview
     PATHS "${_merlin_pxr_root}/bin" NO_DEFAULT_PATH)
   if(Python3_Interpreter_FOUND AND MERLIN_TESTUSDVIEW_SCRIPT)

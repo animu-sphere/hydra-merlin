@@ -81,13 +81,33 @@ TextureDescriptor Texel(TextureFormat format, std::array<std::uint8_t, 4> pixel)
   return texture;
 }
 
-enum class Surface { Standard, Gltf, OpenPbr, NormalMap };
+enum class Surface { Standard, Gltf, OpenPbr, NormalMap, Calibration, Wood };
 
 struct Fixture {
   Surface surface;
   std::string_view name;
   materialx::MaterialFunctionModule module;
 };
+
+void MeasureWarmFrames(Scene& scene, render::Backend& backend,
+    std::string_view fixture, const render::RenderResult& first) {
+  std::array<std::uint64_t, 9> warm_backend{};
+  std::array<std::uint64_t, 9> warm_gpu{};
+  for (std::size_t frame = 0; frame < warm_backend.size(); ++frame) {
+    const auto warm = scene.Draw(backend);
+    RequireGenerated(warm, true);
+    Require(SameImage(warm, first, 0), "warm Metal frame changed output");
+    warm_backend[frame] = warm.timings.backend_total_ns;
+    warm_gpu[frame] = warm.timings.gpu_execution_ns;
+  }
+  std::ranges::sort(warm_backend);
+  std::ranges::sort(warm_gpu);
+  std::cout << fixture << " (64x64, color/depth/ID readback) first_backend_ns="
+            << first.timings.backend_total_ns << " warm_median_backend_ns="
+            << warm_backend[warm_backend.size() / 2] << " first_gpu_ns="
+            << first.timings.gpu_execution_ns << " warm_median_gpu_ns="
+            << warm_gpu[warm_gpu.size() / 2] << '\n';
+}
 
 metal::GeneratedMaterialArtifact ReadArtifact(const Fixture& fixture,
     const std::filesystem::path& directory) {
@@ -122,6 +142,99 @@ metal::GeneratedMaterialArtifact ReadArtifact(const Fixture& fixture,
     artifact.resources.push_back(std::move(binding));
   }
   return artifact;
+}
+
+void VerifyTexturePlacement(render::Backend& backend, const Fixture& fixture) {
+  Scene scene;
+  const bool calibration = fixture.surface == Surface::Calibration;
+  auto mesh = Quad();
+  mesh.texcoords.assign(mesh.positions.size(), {0.1F, 0.2F});
+  TextureDescriptor albedo;
+  albedo.width = albedo.height = 2;
+  albedo.format = TextureFormat::Rgba8Srgb;
+  albedo.pixels = {192, 64, 32, 255, 64, 192, 32, 255,
+                  32, 64, 192, 255, 192, 192, 64, 255};
+  const auto albedo_handle = scene.world.CreateTexture(albedo);
+  SamplerDescriptor sampler;
+  sampler.min_filter = sampler.mag_filter = FilterMode::Nearest;
+  const auto repeat = scene.world.CreateSampler(sampler);
+  sampler.address_u = sampler.address_v = AddressMode::ClampToEdge;
+  const auto clamp = scene.world.CreateSampler(sampler);
+
+  MaterialDescriptor reference;
+  reference.features = MaterialFeature::DirectionalLight | MaterialFeature::ForwardSpecular;
+  auto generated = reference;
+  generated.parameters.base_color = {1, 0, 1, 1};
+  generated.module = fixture.module.logical_module;
+  generated.generated_parameters = fixture.module.parameter_defaults;
+  generated.generated_resources = {fixture.module.resource_key,
+      {{"albedo_file", MaterialValueType::CombinedTextureSampler,
+          {{albedo_handle, calibration ? clamp : repeat}}}}};
+  if (!calibration) {
+    auto roughness = albedo;
+    roughness.format = TextureFormat::Rgba8Unorm;
+    roughness.pixels = {64, 0, 0, 255, 96, 0, 0, 255,
+                       192, 0, 0, 255, 224, 0, 0, 255};
+    generated.generated_resources.entries.push_back({"roughness_file",
+        MaterialValueType::CombinedTextureSampler, {{scene.world.CreateTexture(roughness), repeat}}});
+  }
+  InstanceDescriptor instance;
+  instance.mesh = scene.world.CreateMesh(mesh);
+  instance.material = scene.world.CreateMaterial(generated);
+  scene.world.CreateInstance(instance);
+  LightDescriptor light;
+  light.intensity = 0.6F;
+  scene.world.CreateLight(light);
+
+  const auto compare = [&](const render::RenderResult& actual, std::size_t texel) {
+    const auto channel = [&](std::size_t index) {
+      const auto srgb = albedo.pixels.at(4 * texel + index) / 255.0F;
+      return std::pow((srgb + 0.055F) / 1.055F, 2.4F);
+    };
+    reference.parameters.base_color = {channel(0), channel(1), channel(2), 1};
+    reference.parameters.roughness = calibration ? 0.7F : (texel == 0 ? 64.0F : 192.0F) / 255;
+    scene.world.UpdateMaterial(instance.material, reference);
+    const auto expected = scene.Draw(backend);
+    Require(expected.depth.pixels.at(32 * 64 + 32) < 1.0F, "placement probe is outside the view");
+    Require(SameImage(actual, expected), "generated placement differs from the expected color and roughness");
+    scene.world.UpdateMaterial(instance.material, generated);
+  };
+
+  const auto initial = generated;
+  const auto first = scene.Draw(backend);
+  RequireGenerated(first, false);
+  // Calibration maps the UV to about (0.255, -0.439). Wood maps it to (0.4, 0.8).
+  compare(first, calibration ? 0 : 2);
+  MeasureWarmFrames(scene, backend, fixture.name, first);
+  if (calibration) {
+    generated.generated_resources.entries.front().values.front().sampler = repeat;
+    generated.generated_resources.key = "repeat-calibration";
+    scene.world.UpdateMaterial(instance.material, generated, ChangeAspect::MaterialResources);
+  } else {
+    // Each material instance repeats on UV multiples of 1/4.
+    mesh.texcoords.assign(mesh.positions.size(), {0.35F, 0.45F});
+    scene.world.UpdateMesh(instance.mesh, mesh);
+    const auto repeated = scene.Draw(backend);
+    RequireGenerated(repeated, true);
+    Require(SameImage(repeated, first, 0), "tiled Wood did not repeat every quarter UV");
+    mesh.texcoords.assign(mesh.positions.size(), {0.1F, 0.2F});
+    scene.world.UpdateMesh(instance.mesh, mesh);
+    for (auto& entry : generated.generated_parameters.entries) {
+      if (entry.name == "albedo_uvtiling" || entry.name == "roughness_uvtiling") {
+        entry.values.front() = Vec2{2, 2};
+      }
+    }
+    generated.generated_parameters.key = "wood-two-tiles";
+    scene.world.UpdateMaterial(instance.material, generated, ChangeAspect::MaterialParameters);
+  }
+  const auto edited = scene.Draw(backend);
+  RequireGenerated(edited, true);
+  Require(edited.color.pixels != first.color.pixels, "placement edit did not change the image");
+  compare(edited, calibration ? 2 : 0);
+  scene.world.UpdateMaterial(instance.material, initial);
+  const auto restored = scene.Draw(backend);
+  RequireGenerated(restored, true);
+  Require(SameImage(restored, first, 0), "restoring placement did not recover the original image");
 }
 
 void VerifySurface(render::Backend& backend, const Fixture& fixture) {
@@ -200,22 +313,7 @@ void VerifySurface(render::Backend& backend, const Fixture& fixture) {
   const auto first = scene.Draw(backend);
   RequireGenerated(first, false);
   compare(first);
-  std::array<std::uint64_t, 9> warm_backend{};
-  std::array<std::uint64_t, 9> warm_gpu{};
-  for (std::size_t frame = 0; frame < warm_backend.size(); ++frame) {
-    const auto warm = scene.Draw(backend);
-    RequireGenerated(warm, true);
-    Require(SameImage(warm, first, 0), "warm Metal frame changed output");
-    warm_backend[frame] = warm.timings.backend_total_ns;
-    warm_gpu[frame] = warm.timings.gpu_execution_ns;
-  }
-  std::ranges::sort(warm_backend);
-  std::ranges::sort(warm_gpu);
-  std::cout << fixture.name << " (64x64, color/depth/ID readback) first_backend_ns="
-            << first.timings.backend_total_ns << " warm_median_backend_ns="
-            << warm_backend[warm_backend.size() / 2] << " first_gpu_ns="
-            << first.timings.gpu_execution_ns << " warm_median_gpu_ns="
-            << warm_gpu[warm_gpu.size() / 2] << '\n';
+  MeasureWarmFrames(scene, backend, fixture.name, first);
 
   const auto initial_generated = generated;
   const auto initial_reference = reference;
@@ -387,8 +485,9 @@ void VerifyRefraction(render::Backend& backend, const materialx::MaterialFunctio
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 7) {
-    std::cerr << "usage: generated_material_metal_test ARTIFACT_DIR DATA_ROOT STANDARD GLTF OPENPBR NORMALMAP\n";
+  if (argc != 9) {
+    std::cerr << "usage: generated_material_metal_test ARTIFACT_DIR DATA_ROOT "
+                 "STANDARD GLTF OPENPBR NORMALMAP CALIBRATION WOOD\n";
     return 1;
   }
   const auto availability = metal::BackendFactory{}.availability();
@@ -400,12 +499,16 @@ int main(int argc, char** argv) {
   try {
     std::array fixtures{
         Fixture{Surface::Standard, "standard-surface", {}}, Fixture{Surface::Gltf, "gltf-pbr", {}},
-        Fixture{Surface::OpenPbr, "open-pbr", {}}, Fixture{Surface::NormalMap, "standard-surface-normalmap", {}}};
+        Fixture{Surface::OpenPbr, "open-pbr", {}}, Fixture{Surface::NormalMap, "standard-surface-normalmap", {}},
+        Fixture{Surface::Calibration, "standard-surface-calibration", {}},
+        Fixture{Surface::Wood, "standard-surface-wood", {}}};
     metal::BackendOptions options;
     for (std::size_t index = 0; index < fixtures.size(); ++index) {
       auto& fixture = fixtures[index];
       materialx::CompileOptions compile_options;
-      compile_options.renderable_path = index == 0 ? "NG_standard_surface/surface" : "material";
+      if (fixture.surface == Surface::Standard) {
+        compile_options.renderable_path = "NG_standard_surface/surface";
+      }
       compile_options.source_document = std::string(fixture.name) + ".mtlx";
       compile_options.library_search_paths.emplace_back(argv[2]);
       std::ifstream file(argv[3 + index]);
@@ -424,7 +527,11 @@ int main(int argc, char** argv) {
         {render::BackendRequest::Metal, true});
     Require(backend->capabilities().generated_materials, "Metal did not advertise registered artifact support");
     for (const auto& fixture : fixtures) {
-      VerifySurface(*backend, fixture);
+      if (fixture.surface == Surface::Calibration || fixture.surface == Surface::Wood) {
+        VerifyTexturePlacement(*backend, fixture);
+      } else {
+        VerifySurface(*backend, fixture);
+      }
     }
     VerifyRefraction(*backend, fixtures.front().module);
   } catch (const std::exception& error) {

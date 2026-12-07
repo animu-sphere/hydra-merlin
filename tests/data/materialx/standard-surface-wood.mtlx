@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <nodegraph name="NG_wood" fileprefix="wood/">
+    <tiledimage name="albedo" type="color3">
+      <input name="file" type="filename" value="albedo.png" colorspace="srgb_texture" />
+      <input name="uvtiling" type="vector2" value="4, 4" />
+    </tiledimage>
+    <tiledimage name="roughness" type="float">
+      <input name="file" type="filename" value="roughness.png" />
+      <input name="uvtiling" type="vector2" value="4, 4" />
+    </tiledimage>
+    <output name="out_color" type="color3" nodename="albedo" />
+    <output name="out_roughness" type="float" nodename="roughness" />
+  </nodegraph>
+  <standard_surface name="wood_surface" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_wood" output="out_color" />
+    <input name="specular_roughness" type="float" nodegraph="NG_wood" output="out_roughness" />
+  </standard_surface>
+  <surfacematerial name="Wood" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="wood_surface" />
+  </surfacematerial>
+</materialx>
