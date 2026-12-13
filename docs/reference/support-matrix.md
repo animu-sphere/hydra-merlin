@@ -412,6 +412,9 @@ implemented:
 
 ### Gaussian rendering
 
+- The CPU-sorted stream cache checks the same preparation inputs on Vulkan
+  and Metal. Vulkan can reuse a compatible CPU stream after GPU-only frames.
+  See the [temporal reuse contract](../design/gaussian-rendering.md#temporal-gaussian-reuse).
 - The Vulkan 1M fixture at 4K has exact CPU and GPU sorted-stream color, depth
   and ID parity in static and moving comparisons on RTX A5000. All six image
   comparisons pass, including flat Exact and Adaptive. See the

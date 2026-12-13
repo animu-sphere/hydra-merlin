@@ -250,20 +250,15 @@ void Backend::Impl::ResolveGaussianTimestamps(const FrameContext& frame,
 void Backend::Impl::PrepareGaussians(const render::RenderRequest& request,
     FrameContext& frame, FrameBuild& build) {
   const auto& snapshot = *request.snapshot;
-  const bool cache_hit = gaussian_cache_valid_ &&
-                         gaussian_source_.table_identity() == snapshot.gaussians.table_identity() &&
-                         gaussian_prim_ids_ == request.gaussian_prim_ids &&
-                         gaussian_view_.values == snapshot.view.values &&
-                         gaussian_projection_.values == snapshot.projection.values &&
-                         gaussian_width_ == request.width && gaussian_height_ == request.height;
-  if (cache_hit) {
+  const extraction::GaussianPreparationOptions options{
+      .width = request.width, .height = request.height,
+      .prim_ids = &request.gaussian_prim_ids};
+  if (gaussian_preparation_key_ && gaussian_preparation_key_->Matches(snapshot, options)) {
     ++build.telemetry.gaussian_preparation_cache_hits;
   } else {
     const auto begin = Clock::now();
-    auto prim_ids = request.gaussian_prim_ids;
-    const auto prepared = extraction::PrepareGaussianFrame(
-        snapshot, {.width = request.width, .height = request.height,
-                      .prim_ids = &prim_ids});
+    extraction::GaussianPreparationKey key(snapshot, options);
+    const auto prepared = extraction::PrepareGaussianFrame(snapshot, options);
     build.gaussian_preparation_ns = DurationNs(begin, Clock::now());
     const auto count = prepared.gaussians.size();
     // ByteAddressBuffer loads use 32-bit byte offsets in the shader.
@@ -294,13 +289,7 @@ void Backend::Impl::PrepareGaussians(const render::RenderRequest& request,
     // Publish the cache only after preparation and upload both succeed.
     gaussian_buffer_ = buffer;
     gaussian_counters_ = prepared.counters;
-    gaussian_source_ = snapshot.gaussians;
-    gaussian_prim_ids_ = std::move(prim_ids);
-    gaussian_view_ = snapshot.view;
-    gaussian_projection_ = snapshot.projection;
-    gaussian_width_ = request.width;
-    gaussian_height_ = request.height;
-    gaussian_cache_valid_ = true;
+    gaussian_preparation_key_ = std::move(key);
     ++build.telemetry.gaussian_preparation_cache_misses;
     build.telemetry.gaussian_upload_bytes += bytes;
     build.telemetry.upload_bytes += bytes;

@@ -1250,14 +1250,7 @@ public:
   std::uint64_t geometry_residency_generation_{};
   std::uint64_t material_resource_generation_{};
   detail::GaussianPreparationResult prepared_gaussians_;
-  extraction::PersistentTable<extraction::GaussianRecord>
-      gaussian_preparation_source_;
-  extraction::GaussianPrimIds gaussian_preparation_prim_ids_;
-  Mat4 gaussian_preparation_view_;
-  Mat4 gaussian_preparation_projection_;
-  std::uint32_t gaussian_preparation_width_{};
-  std::uint32_t gaussian_preparation_height_{};
-  bool gaussian_preparation_cache_valid_{};
+  std::optional<extraction::GaussianPreparationKey> gaussian_preparation_key_;
   std::uint64_t gaussian_preparation_generation_{};
   std::vector<FrameContext> frames_;
   std::vector<RetiredBuffer> deferred_;

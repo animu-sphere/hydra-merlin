@@ -53,9 +53,9 @@ sort during camera movement. A frame drawn from the GPU-sorted stream prepares
 the CPU reference only when validation is requested: the GPU stages verify
 their own order, keys, pairs, and ranges on the device, the CPU stream adds
 only the divergence comparison, and the particle counters come from the GPU
-preparation's partition. Frames that draw the CPU-sorted stream always
-prepare it, and a stream left stale by skipped frames is prepared again
-rather than reused.
+preparation's partition. Frames that draw the CPU-sorted stream prepare it
+or reuse a compatible stream under the
+[temporal reuse rules](#temporal-gaussian-reuse).
 
 Projection/compaction reads the tightly packed attribute ranges, evaluates
 the selected projection and radiance, and retains a sort key with stable
@@ -251,14 +251,28 @@ and preserves the full indirect draw from the GPU-sorted stream.
 
 ### Temporal Gaussian reuse
 
-Classify camera, projection, scene, transform, attribute, visibility, and
-target changes before reusing visibility, compaction, projected bounds, sort
-keys, tile classification, residency, or other preprocessing. Previous
-visibility is a conservative predictor, not truth: use expanded bounds,
-camera-delta margins, periodic full validation, and automatic invalidation.
-`PreprocessOnly` must be exact; selective color-tile reuse remains experimental
-until it meets explicit temporal-error limits and is cheaper than the work it
-saves.
+`PreprocessOnly` reuses intermediate Gaussian data. Each frame still rasterizes
+against its current Mesh depth and produces the requested outputs. Reuse must
+match fresh preparation exactly in color, depth, primId, and instanceId under
+the same raster path.
+
+CPU-sorted streams on Vulkan and Metal share one compatibility rule. Reuse
+requires the same immutable Gaussian table, bitwise-identical view and
+projection matrices, the same target width and height, identical preparation
+constants, and equal Gaussian prim-ID overrides. The cache retains the table
+itself, which keeps its identity valid for as long as the stream is cached.
+Edits to Gaussian membership, attributes, transforms, visibility, or authored
+projection and sorting policies create a new table and require fresh
+preparation. Mesh, lighting, clear color, and readback requests can change while
+keeping the stream compatible. A frame that skips CPU preparation leaves the
+stream associated with the inputs that produced it. The next CPU consumer
+checks those saved inputs before reusing it.
+
+Any GPU reuse also needs compatibility and completion checks for the cached
+stage's backend-owned buffers and execution options. Camera-motion predictors
+may guide work only when expanded bounds and periodic comparison with fresh
+preparation establish conservative coverage. Selective color-tile reuse
+requires explicit temporal-error limits and measured savings.
 
 ### LOD, compression, and residency preparation
 

@@ -430,14 +430,8 @@ private:
   id<MTLBuffer> gaussian_buffer_ = nil;
   std::unique_ptr<GaussianResidency> gaussian_residency_;
   std::unique_ptr<GaussianExecution> gaussian_execution_;
-  extraction::PersistentTable<extraction::GaussianRecord> gaussian_source_;
-  extraction::GaussianPrimIds gaussian_prim_ids_;
+  std::optional<extraction::GaussianPreparationKey> gaussian_preparation_key_;
   extraction::GaussianPreparationCounters gaussian_counters_;
-  Mat4 gaussian_view_;
-  Mat4 gaussian_projection_;
-  std::uint32_t gaussian_width_{};
-  std::uint32_t gaussian_height_{};
-  bool gaussian_cache_valid_{};
   id<MTLArgumentEncoder> argument_encoder_;
   id<MTLHeap> heap_;
   CAMetalLayer* layer_;

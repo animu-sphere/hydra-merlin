@@ -31,6 +31,27 @@ struct GaussianPreparationOptions {
   const GaussianPrimIds* prim_ids{};
 };
 
+// Inputs to the CPU-prepared stream, including its packed picking IDs. Keep
+// the immutable table alive so its identity cannot be recycled by an edit.
+class GaussianPreparationKey {
+public:
+  GaussianPreparationKey(const FrameSnapshot& snapshot,
+      const GaussianPreparationOptions& options);
+
+  [[nodiscard]] bool Matches(const FrameSnapshot& snapshot,
+      const GaussianPreparationOptions& options) const;
+
+private:
+  PersistentTable<GaussianRecord> gaussians_;
+  Mat4 view_;
+  Mat4 projection_;
+  std::uint32_t width_{};
+  std::uint32_t height_{};
+  float sigma_extent_{};
+  float minimum_variance_pixels_{};
+  GaussianPrimIds prim_ids_;
+};
+
 struct PreparedGaussian {
   std::uint64_t resource{};
   std::uint32_t particle{};

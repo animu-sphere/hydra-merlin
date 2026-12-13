@@ -47,6 +47,12 @@ after its public API and release process are established.
   R-channel occlusion for indirect light, and sRGB emissive textures.
   Authored alpha connections are ignored in OPAQUE mode.
 
+### Changed
+
+- Vulkan retains its CPU-sorted Gaussian preparation across GPU-only frames.
+  Returning to compatible Gaussian data, camera, target extent and picking
+  IDs reuses the prepared stream and skips the CPU sort.
+
 ### Fixed
 
 - The MaterialX artifact generator resolves relative XIncludes from the
