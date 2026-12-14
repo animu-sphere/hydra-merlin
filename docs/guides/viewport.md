@@ -103,10 +103,10 @@ Launch the SDK's `usdview` with `--renderer Merlin /path/to/scene.usdc`. These
 host dependencies are separate from `slangc` and the backend's SDK.
 
 OpenStrata Formations can open additional file formats directly in usdview.
-See the [glTF host session](../../formations/gltf-host-session/README.md) for
-`.gltf` and `.glb`, and the
-[Gaussian PLY host session](../../formations/gaussian-host-session/README.md)
-for Graphdeco-style `.ply`.
+
+- [glTF host session](../../formations/gltf-host-session/README.md) for `.gltf` and `.glb`.
+- [FBX host session](../../formations/fbx-host-session/README.md) for `.fbx`.
+- [Gaussian PLY host session](../../formations/gaussian-host-session/README.md) for Graphdeco-style `.ply`.
 
 ### Presentation path
 
