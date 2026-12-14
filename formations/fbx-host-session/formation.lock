@@ -1,0 +1,156 @@
+{
+  "schema": "openstrata.formation-lock/v1alpha1",
+  "resolution": {
+    "schema": "openstrata.formation-resolved/v1alpha1",
+    "name": "merlin-fbx-host-session",
+    "manifest_digest": "sha256:d75df97862c7cf3f9a6ac14cafce5e7c4bd37ab2131f3d564af68859d1fa5215",
+    "target": "cy2026-windows-x86_64-msvc143-py313-lookdev",
+    "runtime": {
+      "kind": "runtime",
+      "name": "openstrata-cy2026-windows-x86_64-py313-lookdev",
+      "version": "26.08",
+      "digest": "sha256:b982656c07dd9147973e3c7197d9b050ee48dd1ac291988f7e6025c76c4a785b",
+      "target": "windows-x86_64-msvc143-py313",
+      "profile": "lookdev",
+      "runtime_id": "openstrata-cy2026-windows-x86_64-py313-lookdev",
+      "runtime_digest": "sha256:330d3e83f9d79b3fb28d541e776dfa0db68f2ca2e953677748b0f78126d036c6"
+    },
+    "components": [
+      {
+        "id": "fbx",
+        "declared_kind": "plugin",
+        "kind": "plugin",
+        "name": "usdFbxFileFormat",
+        "version": "0.8.1",
+        "digest": "sha256:082f01b50d42a5fc24ce9fe353f4b4b7fd4f900dae336e381e47f842d1351555",
+        "target": "cy2026-windows-x86_64-py313-lookdev",
+        "profile": "lookdev",
+        "runtime_id": "openstrata-cy2026-windows-x86_64-py313-lookdev",
+        "runtime_digest": "sha256:330d3e83f9d79b3fb28d541e776dfa0db68f2ca2e953677748b0f78126d036c6",
+        "bundles": [
+          {
+            "name": "usdFbxFileFormat",
+            "version": "0.8.1",
+            "kind": "usd-fileformat"
+          }
+        ]
+      },
+      {
+        "id": "merlin",
+        "declared_kind": "renderer",
+        "kind": "package",
+        "name": "hdMerlin",
+        "version": "0.16.6",
+        "digest": "sha256:f80faafc45a6dd0b608815edaa3056479c03c3b578029f2430093ae4d2ca8527",
+        "target": "cy2026-windows-x86_64-py313-lookdev",
+        "profile": "lookdev",
+        "runtime_id": "openstrata-cy2026-windows-x86_64-py313-lookdev",
+        "runtime_digest": "sha256:330d3e83f9d79b3fb28d541e776dfa0db68f2ca2e953677748b0f78126d036c6",
+        "bundles": []
+      }
+    ],
+    "environment": [
+      {
+        "key": "PATH",
+        "operation": "prepend",
+        "source": "runtime",
+        "paths": [
+          "runtime/bin"
+        ]
+      },
+      {
+        "key": "PATH",
+        "operation": "prepend",
+        "source": "runtime",
+        "paths": [
+          "runtime/lib"
+        ]
+      },
+      {
+        "key": "PYTHONPATH",
+        "operation": "prepend",
+        "source": "runtime",
+        "paths": [
+          "runtime/lib/python"
+        ]
+      },
+      {
+        "key": "CMAKE_PREFIX_PATH",
+        "operation": "prepend",
+        "source": "runtime",
+        "paths": [
+          "runtime"
+        ]
+      },
+      {
+        "key": "PXR_PLUGINPATH_NAME",
+        "operation": "prepend",
+        "source": "runtime",
+        "paths": [
+          "runtime/plugin/usd"
+        ]
+      },
+      {
+        "key": "PXR_PLUGINPATH_NAME",
+        "operation": "prepend",
+        "source": "fbx",
+        "paths": [
+          "components/fbx/plugin/resources/usdFbxFileFormat"
+        ]
+      },
+      {
+        "key": "PATH",
+        "operation": "prepend",
+        "source": "fbx",
+        "paths": [
+          "components/fbx/lib"
+        ]
+      },
+      {
+        "key": "PYTHONPATH",
+        "operation": "prepend",
+        "source": "fbx",
+        "paths": [
+          "components/fbx/python"
+        ]
+      },
+      {
+        "key": "PXR_PLUGINPATH_NAME",
+        "operation": "prepend",
+        "source": "merlin",
+        "paths": [
+          "components/merlin/lib/usd/hdMerlin/resources"
+        ]
+      },
+      {
+        "key": "PATH",
+        "operation": "prepend",
+        "source": "merlin",
+        "paths": [
+          "components/merlin/lib"
+        ]
+      },
+      {
+        "key": "PATH",
+        "operation": "prepend",
+        "source": "merlin",
+        "paths": [
+          "components/merlin/bin",
+          "components/merlin/lib"
+        ]
+      }
+    ],
+    "command": {
+      "program": "testusdview",
+      "args": [
+        "triangle.fbx",
+        "--defaultsettings",
+        "--renderer",
+        "Merlin",
+        "--testScript",
+        "fbx_check.py"
+      ]
+    },
+    "conflicts": []
+  }
+}
