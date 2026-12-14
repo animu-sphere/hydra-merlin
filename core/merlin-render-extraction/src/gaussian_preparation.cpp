@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -376,6 +377,28 @@ Vec3 EvaluateGaussianRadiance(std::span<const Vec3> coefficients,
   }
   return {std::max(result.x, 0.0F), std::max(result.y, 0.0F),
       std::max(result.z, 0.0F)};
+}
+
+GaussianPreparationKey::GaussianPreparationKey(const FrameSnapshot& snapshot,
+    const GaussianPreparationOptions& options)
+    : gaussians_(snapshot.gaussians), view_(snapshot.view),
+      projection_(snapshot.projection), width_(options.width),
+      height_(options.height), sigma_extent_(options.sigma_extent),
+      minimum_variance_pixels_(options.minimum_variance_pixels),
+      prim_ids_(options.prim_ids ? *options.prim_ids : GaussianPrimIds{}) {}
+
+bool GaussianPreparationKey::Matches(const FrameSnapshot& snapshot,
+    const GaussianPreparationOptions& options) const {
+  const auto same_bits = [](float lhs, float rhs) {
+    return std::bit_cast<std::uint32_t>(lhs) == std::bit_cast<std::uint32_t>(rhs);
+  };
+  return gaussians_.table_identity() == snapshot.gaussians.table_identity() &&
+         width_ == options.width && height_ == options.height &&
+         same_bits(sigma_extent_, options.sigma_extent) &&
+         same_bits(minimum_variance_pixels_, options.minimum_variance_pixels) &&
+         std::ranges::equal(view_.values, snapshot.view.values, same_bits) &&
+         std::ranges::equal(projection_.values, snapshot.projection.values, same_bits) &&
+         (options.prim_ids ? prim_ids_ == *options.prim_ids : prim_ids_.empty());
 }
 
 GaussianSortingPolicy SelectGaussianSortingPolicy(

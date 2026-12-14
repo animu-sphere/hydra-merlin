@@ -46,9 +46,8 @@ std::uint64_t Renderer::Impl::PrepareGaussianCpuReference(const RenderRequest& r
     bool required) {
   std::uint64_t preparation_ns{};
   if (!required) {
-    // The retained stream no longer matches this frame's inputs, so a later
-    // CPU-sorted frame prepares again instead of reusing it.
-    gaussian_preparation_cache_valid_ = false;
+    // Leave the cache keyed to the frame that actually prepared it. A later
+    // CPU-sorted frame can reuse it only if its own inputs match.
     ++frame_counters_.gaussian_cpu_preparation_skipped_count;
     std::uint64_t hidden_count{};
     for (const auto& record : request.snapshot->gaussians) {
@@ -62,32 +61,19 @@ std::uint64_t Renderer::Impl::PrepareGaussianCpuReference(const RenderRequest& r
             .fallback_resource_count;
     return preparation_ns;
   }
-  const bool gaussian_preparation_cache_hit =
-      gaussian_preparation_cache_valid_ &&
-      gaussian_preparation_source_.table_identity() ==
-          request.snapshot->gaussians.table_identity() &&
-      gaussian_preparation_prim_ids_ == request.gaussian_prim_ids &&
-      gaussian_preparation_view_.values == request.snapshot->view.values &&
-      gaussian_preparation_projection_.values ==
-          request.snapshot->projection.values &&
-      gaussian_preparation_width_ == request.width &&
-      gaussian_preparation_height_ == request.height;
-  if (gaussian_preparation_cache_hit) {
+  const auto& snapshot = *request.snapshot;
+  const detail::GaussianPreparationOptions options{
+      .width = request.width, .height = request.height,
+      .prim_ids = &request.gaussian_prim_ids};
+  if (gaussian_preparation_key_ &&
+      gaussian_preparation_key_->Matches(snapshot, options)) {
     ++frame_counters_.gaussian_preparation_cache_hits;
   } else {
     const auto gaussian_preparation_start = CpuClock::now();
-    auto prim_ids = request.gaussian_prim_ids;
-    prepared_gaussians_ = detail::PrepareGaussianFrame(
-        *request.snapshot, {.width = request.width, .height = request.height,
-                               .prim_ids = &prim_ids});
+    extraction::GaussianPreparationKey key(snapshot, options);
+    prepared_gaussians_ = detail::PrepareGaussianFrame(snapshot, options);
     preparation_ns = ElapsedNanoseconds(gaussian_preparation_start);
-    gaussian_preparation_source_ = request.snapshot->gaussians;
-    gaussian_preparation_prim_ids_ = std::move(prim_ids);
-    gaussian_preparation_view_ = request.snapshot->view;
-    gaussian_preparation_projection_ = request.snapshot->projection;
-    gaussian_preparation_width_ = request.width;
-    gaussian_preparation_height_ = request.height;
-    gaussian_preparation_cache_valid_ = true;
+    gaussian_preparation_key_ = std::move(key);
     ++gaussian_preparation_generation_;
     if (gaussian_preparation_generation_ == 0) {
       ++gaussian_preparation_generation_;

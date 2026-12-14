@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <vector>
@@ -531,16 +532,36 @@ int main(int argc, char** argv) {
                 unvalidated_difference.prim_id_pixels == 0 &&
                 unvalidated_difference.instance_id_pixels == 0,
         "skipping the CPU reference changed the GPU-sorted image");
-    // A later CPU-sorted frame prepares again instead of reusing the stream
-    // that the skipped frames left stale.
+    const auto original_snapshot = request.snapshot;
+    auto moved_snapshot = std::make_shared<merlin::extraction::FrameSnapshot>(*original_snapshot);
+    moved_snapshot->view.values[12] = -0.25F;
+    request.snapshot = moved_snapshot;
+    const auto moved_gpu = renderer->Resolve(renderer->Submit(request));
+    Require(moved_gpu.counters.gaussian_cpu_preparation_skipped_count == 1 &&
+                Compare(unvalidated, moved_gpu).color_pixels != 0,
+        "unvalidated GPU frame did not draw the changed camera view");
+
+    // A skipped GPU frame leaves the previous CPU cache keyed to its own
+    // inputs. Returning to those inputs still hits, even after a GPU-only edit.
     request.gpu_driven_gaussian_raster =
         merlin::vulkan::GpuDrivenGaussianRasterMode::Disabled;
+    request.snapshot = original_snapshot;
     const auto cpu_again = renderer->Resolve(renderer->Submit(request));
-    Require(cpu_again.counters.gaussian_preparation_cache_misses == 1 &&
-                cpu_again.counters.gaussian_cpu_preparation_skipped_count == 0,
-        "CPU-sorted frame reused a stale CPU reference stream");
-    Require(Compare(first, cpu_again).color_pixels == 0,
-        "CPU-sorted frame after skipped frames changed the reference image");
+    Require(cpu_again.counters.gaussian_preparation_cache_hits == 1 &&
+                cpu_again.counters.gaussian_cpu_preparation_skipped_count == 0 &&
+                cpu_again.cpu_timings.gaussian_preparation_ns == 0,
+        "CPU-sorted frame did not reuse the matching reference stream");
+    const auto cpu_difference = Compare(first, cpu_again);
+    Require(cpu_difference.color_pixels == 0 && cpu_difference.depth_pixels == 0 &&
+                cpu_difference.prim_id_pixels == 0 && cpu_difference.instance_id_pixels == 0,
+        "CPU preparation reuse after skipped frames changed an AOV");
+
+    request.snapshot = moved_snapshot;
+    const auto moved_cpu = renderer->Resolve(renderer->Submit(request));
+    Require(moved_cpu.counters.gaussian_preparation_cache_misses == 1 &&
+                Compare(cpu_again, moved_cpu).color_pixels != 0,
+        "CPU-sorted frame reused a stale stream after the camera edit");
+    request.snapshot = original_snapshot;
     request.gpu_driven_gaussian_raster =
         merlin::vulkan::GpuDrivenGaussianRasterMode::Require;
     request.gaussian_cpu_reference_validation = true;

@@ -14,6 +14,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 void Require(bool value, const char* message) {
@@ -105,6 +106,22 @@ int RunImages(bool gpu) {
                     actual.telemetry.gaussian_preparation_cache_misses == 0 &&
                     actual.timings.gaussian_preparation_ns == 0,
             "GPU frame performed CPU particle preparation");
+      } else {
+        auto uncached = request;
+        auto scene = std::make_shared<merlin::extraction::FrameSnapshot>(*request.snapshot);
+        // A different immutable table identity forces fresh preparation of the
+        // same records, without changing the scene used for rasterization.
+        scene->gaussians.assign(std::vector<merlin::extraction::GaussianRecord>(
+            scene->gaussians.begin(), scene->gaussians.end()));
+        uncached.snapshot = scene;
+        const auto expected = reference->Resolve(reference->Submit(uncached));
+        Require(scene->gaussians.empty() || expected.telemetry.gaussian_preparation_cache_misses == 1,
+            "CPU reference did not prepare a fresh Gaussian stream");
+        Require(actual.color.pixels == expected.color.pixels &&
+                    actual.depth.pixels == expected.depth.pixels &&
+                    actual.prim_id.pixels == expected.prim_id.pixels &&
+                    actual.instance_id.pixels == expected.instance_id.pixels,
+            "CPU preparation reuse changed color, depth, or picking IDs");
       }
       return actual;
     };
@@ -198,6 +215,32 @@ int RunImages(bool gpu) {
         "resize did not rebuild projection");
     request.width = 64;
 
+    if (!gpu) {
+      auto projected = std::make_shared<merlin::extraction::FrameSnapshot>(*moved);
+      projected->projection.values[0] = 0.5F;
+      request.snapshot = projected;
+      const auto projection = render();
+      Require(projection.telemetry.gaussian_preparation_cache_misses == 1 &&
+                  Id(projection, 24, 32) == 1,
+          "a projection edit reused the old Gaussian stream");
+      request.clear_color = {0.05F, 0.0F, 0.0F, 0.0F};
+      const auto recolored = render();
+      Require(recolored.telemetry.gaussian_preparation_cache_hits == 1 &&
+                  Channel(recolored, 0, 0, 0) > Channel(projection, 0, 0, 0),
+          "a clear-color edit did not redraw with the cached stream");
+      request.clear_color = {0, 0, 0, 0};
+
+      auto transformed = std::make_shared<merlin::extraction::FrameSnapshot>(*projected);
+      auto record = transformed->gaussians[0];
+      record.transform.values[12] = 0.25F;
+      transformed->gaussians.replace(0, std::move(record));
+      request.snapshot = transformed;
+      const auto transform = render();
+      Require(transform.telemetry.gaussian_preparation_cache_misses == 1 &&
+                  Id(transform, 28, 32) == 1,
+          "a Gaussian transform edit reused the old stream");
+    }
+
     // Opaque mesh at z=.45 hides green (.6) but permits red (.3).
     merlin::MeshDescriptor mesh;
     mesh.positions = {{-0.8F, -0.8F, 0.45F}, {0.8F, -0.8F, 0.45F},
@@ -211,7 +254,7 @@ int RunImages(bool gpu) {
     merlin::InstanceDescriptor instance;
     instance.mesh = mesh_handle;
     instance.material = material_handle;
-    world.CreateInstance(instance);
+    const auto instance_handle = world.CreateInstance(instance);
     g.opacities[0] = 0.5F;
     g.visible = false;
     world.UpdateGaussian(handle, g);
@@ -241,6 +284,16 @@ int RunImages(bool gpu) {
       request.gpu_driven_gaussian.raster = merlin::render::GaussianRasterPath::Tiled;
       Require(render().telemetry.gaussian_gpu_tile_raster_frame_count == 1,
           "tiled mesh/Gaussian composition was not selected");
+    } else {
+      instance.transform.values[14] = -0.25F;
+      world.UpdateInstance(instance_handle, instance);
+      request.snapshot = snapshot();
+      const auto occluded = render();
+      Require(occluded.telemetry.gaussian_preparation_cache_hits == 1 &&
+                  occluded.depth.pixels[center] < mixed.depth.pixels[center] &&
+                  Channel(occluded, 32, 32, 0) == 0 &&
+                  occluded.prim_id.pixels[center] == static_cast<std::uint32_t>(mesh_handle.value()),
+          "a Mesh-only edit did not composite the cached stream against fresh depth");
     }
     g.visible = false;
     world.UpdateGaussian(handle, g);

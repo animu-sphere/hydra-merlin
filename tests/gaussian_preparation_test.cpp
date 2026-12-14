@@ -41,12 +41,61 @@ merlin::extraction::GaussianRecord MakeRecord(
   return record;
 }
 
+void TestGaussianPreparationKey() {
+  using namespace merlin::extraction;
+  FrameSnapshot original;
+  original.gaussians.push_back(MakeRecord(7, {{0.0F, 0.0F, 0.5F}}, {1.0F}));
+  GaussianPrimIds ids{{7, 15}, {8, 16}};
+  const GaussianPreparationOptions options{.width = 100, .height = 80, .prim_ids = &ids};
+  const GaussianPreparationKey key(original, options);
+
+  auto frame = original;
+  ++frame.revision;
+  frame.lights.push_back({});
+  assert(key.Matches(frame, options));
+  frame.view.values[12] = -0.0F;
+  assert(!key.Matches(frame, options));
+  frame = original;
+  frame.projection.values[0] = 0.5F;
+  assert(!key.Matches(frame, options));
+  frame = original;
+  frame.gaussians.replace(0, original.gaussians[0]);
+  assert(!key.Matches(frame, options));
+
+  auto changed = options;
+  ++changed.width;
+  assert(!key.Matches(original, changed));
+  changed = options;
+  ++changed.height;
+  assert(!key.Matches(original, changed));
+  changed = options;
+  changed.sigma_extent = 2.0F;
+  assert(!key.Matches(original, changed));
+  changed = options;
+  changed.minimum_variance_pixels = 0.5F;
+  assert(!key.Matches(original, changed));
+  GaussianPrimIds reordered{{8, 16}, {7, 15}};
+  changed = options;
+  changed.prim_ids = &reordered;
+  assert(key.Matches(original, changed));
+  ids.at(7) = 9;
+  assert(!key.Matches(original, options));
+  changed.prim_ids = nullptr;
+  assert(!key.Matches(original, changed));
+  const GaussianPreparationKey default_ids(original, changed);
+  const GaussianPrimIds empty;
+  changed.prim_ids = &empty;
+  assert(default_ids.Matches(original, changed));
+}
+
 } // namespace
 
 int main() {
   using merlin::extraction::EvaluateGaussianRadiance;
   using merlin::extraction::PrepareGaussianFrame;
   using merlin::extraction::SelectGaussianSortingPolicy;
+
+  TestGaussianPreparationKey();
 
   // Degree-zero authored radiance follows the real SH normalization and the
   // 3DGS +0.5 display bias without prematurely clamping HDR values.
