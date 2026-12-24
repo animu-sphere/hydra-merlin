@@ -8,8 +8,6 @@ Deferred work and future milestones are in the [backlog](backlog.md).
 
 ## v0.19.0 — Temporal Gaussian reuse
 
-- Run the CPU preparation reuse image regression on a Vulkan 1.4 device.
-- Evaluate reuse of completed GPU sorted streams. Verify exact color, depth,
-  and picking IDs across scene, camera, and target changes, and measure the
-  preparation and sorting work saved.
-  [Gaussian rendering design](../design/gaussian-rendering.md#temporal-gaussian-reuse)
+- Keep [Vulkan sorted-stream reuse](../design/gaussian-rendering.md#vulkan-sorted-stream-experiment)
+  opt-in. Before considering a default change, measure hit rates and
+  end-to-end frame times on larger static and moving scenes.

@@ -526,6 +526,8 @@ struct FrameCounters {
   std::uint64_t generated_material_draw_count{};
   std::uint64_t generated_material_fallback_count{};
   MaterialFallbackEvidence material_fallbacks;
+  // A completed sorted stream supplied this frame's indirect draws.
+  std::uint64_t gaussian_gpu_stream_reuse_count{};
 
   // Member-wise equality keeps steady-state drift detection in lockstep with
   // this field list; adding a counter cannot silently escape the comparison.
@@ -698,6 +700,9 @@ struct RenderRequest {
   bool gaussian_cpu_reference_validation{};
   render::MeshAovIdOverrides mesh_aov_ids;
   extraction::GaussianPrimIds gaussian_prim_ids;
+  // Experimental. Reuse completed frame-local streams for required GPU
+  // preparation, sort and raster without tiling or CPU validation.
+  bool reuse_gaussian_gpu_stream{};
 };
 
 enum class RendererErrorCode {

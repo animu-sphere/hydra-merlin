@@ -149,6 +149,116 @@ void Report(const char* label, const ImageDifference& difference) {
             << difference.instance_id_pixels << " differing pixels\n";
 }
 
+void CheckStreamReuse(merlin::vulkan::Renderer& renderer,
+    merlin::vulkan::RenderRequest request,
+    const std::shared_ptr<const merlin::extraction::FrameSnapshot>& small_scene,
+    std::uint64_t resource) {
+  request.gaussian_cpu_reference_validation = false;
+  const auto draw = [&](bool reuse) {
+    request.reuse_gaussian_gpu_stream = reuse;
+    return renderer.Resolve(renderer.Submit(request));
+  };
+  const auto equal = [](const auto& fresh, const auto& hit) {
+    const auto diff = Compare(fresh, hit);
+    Require(!diff.color_pixels && !diff.depth_pixels &&
+                !diff.prim_id_pixels && !diff.instance_id_pixels,
+        "reused GPU stream changed an AOV");
+    const auto& counters = hit.counters;
+    Require(counters.gaussian_gpu_stream_reuse_count == 1 &&
+                counters.gaussian_gpu_preparation_dispatch_count == 0 &&
+                counters.gaussian_gpu_sort_dispatch_count == 0 &&
+                counters.gaussian_gpu_raster_dispatch_count == 0 &&
+                counters.gaussian_gpu_raster_indirect_draw_count == 2 &&
+                counters.gaussian_gpu_sorted_count == fresh.counters.gaussian_gpu_sorted_count &&
+                hit.cpu_timings.gaussian_gpu_preparation_ns == 0 &&
+                hit.cpu_timings.gaussian_gpu_sort_ns == 0,
+        "GPU stream hit reran work or lost sorted records");
+  };
+  const auto miss = [&] {
+    auto result = draw(true);
+    Require(result.counters.gaussian_gpu_stream_reuse_count == 0 &&
+                result.counters.gaussian_gpu_preparation_dispatch_count > 0 &&
+                result.counters.gaussian_gpu_sort_dispatch_count > 0 &&
+                result.counters.gaussian_gpu_raster_dispatch_count == 1,
+        "incompatible GPU stream reused");
+    return result;
+  };
+
+  // Alternate a forced rebuild, a cache fill and a hit. Device timestamps
+  // are diagnostic only and include the normal validation/readback path.
+  std::vector<std::uint64_t> prepare, sort, full, reused;
+  for (int i = 0; i < 21; ++i) {
+    const auto fresh = draw(false);
+    Require(fresh.counters.gaussian_gpu_sort_dispatch_count == 33,
+        "disabled reuse skipped the scaled sort");
+    (void)miss();
+    const auto hit = draw(true);
+    equal(fresh, hit);
+    prepare.push_back(fresh.cpu_timings.gaussian_gpu_preparation_ns);
+    sort.push_back(fresh.cpu_timings.gaussian_gpu_sort_ns);
+    full.push_back(fresh.cpu_timings.gpu_execution_ns);
+    reused.push_back(hit.cpu_timings.gpu_execution_ns);
+  }
+  const auto median = [](auto& values) {
+    std::sort(values.begin(), values.end());
+    return values[values.size() / 2];
+  };
+  std::cout << "3200 splats, median ns (21 samples): prepare " << median(prepare)
+            << ", sort " << median(sort) << ", full " << median(full)
+            << ", reused " << median(reused) << '\n';
+
+  // Keep the first slot outstanding. The second must build its own stream.
+  const auto pending = renderer.Submit(request);
+  const auto other = miss();
+  equal(other, renderer.Resolve(pending));
+
+  const auto original = draw(true);
+  request.clear_color = {0.14F, 0.31F, 0.62F, 1.0F};
+  const auto cleared = draw(true);
+  Require(Compare(original, cleared).color_pixels > 0,
+      "stream reuse returned a stale framebuffer");
+  equal(draw(false), cleared);
+
+  const auto check_edit = [&] {
+    const auto rebuilt = miss();
+    const auto hit = draw(true);
+    equal(rebuilt, hit);
+    equal(draw(false), hit);
+    (void)miss();
+  };
+  check_edit();
+  auto moved = std::make_shared<merlin::extraction::FrameSnapshot>(*request.snapshot);
+  moved->view.values[12] = -0.25F;
+  request.snapshot = moved;
+  check_edit();
+  request.width = 83;
+  request.height = 57;
+  check_edit();
+  request.gaussian_adaptive_tile_bounds = true;
+  check_edit();
+  request.gaussian_prim_ids[resource] = 12345U;
+  check_edit();
+  const auto valid_shaders = request.shaders;
+  request.shaders.gaussian_sort_directory =
+      request.shaders.gaussian_vertex.parent_path() / "missing-gaussian-sort";
+  Require(ThrowsRendererError(
+              [&] { (void)renderer.Submit(request); },
+              merlin::vulkan::RendererErrorCode::InvalidRequest),
+      "stream reuse masked a missing sort shader");
+  request.shaders = valid_shaders;
+  check_edit();
+
+  auto changed = std::make_shared<merlin::extraction::FrameSnapshot>(*small_scene);
+  changed->view = moved->view;
+  changed->projection = moved->projection;
+  request.snapshot = changed;
+  check_edit();
+  request.gaussian_cpu_reference_validation = true;
+  (void)miss();
+  request.gaussian_cpu_reference_validation = false;
+  (void)miss();
+}
+
 void CheckAdaptiveTileBounds(merlin::vulkan::Renderer& renderer,
     const merlin::vulkan::ShaderPaths& shaders) {
   using namespace merlin;
@@ -1041,6 +1151,8 @@ int main(int argc, char** argv) {
                 scaled_difference.prim_id_pixels == 0 &&
                 scaled_difference.instance_id_pixels == 0,
         "scaled GPU raster depth or IDs diverged from the CPU reference");
+
+    CheckStreamReuse(*renderer, request, original_snapshot, scale_gaussians.front().value());
 
     // Thousands of overlapping splats spread pairs over every tile. 3328
     // padded records scan in two levels, which adds one scan and one add to
