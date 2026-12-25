@@ -47,6 +47,13 @@ after its public API and release process are established.
   R-channel occlusion for indirect light, and sRGB emissive textures.
   Authored alpha connections are ignored in OPAQUE mode.
 
+- Native Vulkan callers can opt into experimental reuse of completed
+  Gaussian GPU streams with `RenderRequest::reuse_gaussian_gpu_stream`.
+  Compatible sorted-stream frames skip GPU preparation, radix sort and
+  gather while drawing against the current Mesh depth. The
+  [design](docs/design/gaussian-rendering.md#temporal-gaussian-reuse)
+  describes the eligibility rules and local measurements.
+
 ### Changed
 
 - Vulkan retains its CPU-sorted Gaussian preparation across GPU-only frames.

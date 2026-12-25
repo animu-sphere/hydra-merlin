@@ -42,6 +42,47 @@ std::filesystem::path Renderer::Impl::GaussianPrepareComputePath(
 // the GPU-sorted stream without validation does no per-Gaussian CPU work:
 // it counts only per-resource totals, and resolve fills the per-particle
 // counters from the GPU preparation. Returns the preparation time.
+Renderer::Impl::GaussianGpuStageSelection Renderer::Impl::PrepareGaussianGpuStream(
+    FrameContext& frame, const RenderRequest& request) {
+  const bool eligible = request.reuse_gaussian_gpu_stream &&
+      !request.gaussian_cpu_reference_validation &&
+      request.gpu_driven_gaussian_preparation == GpuDrivenGaussianPreparationMode::Require &&
+      request.gpu_driven_gaussian_sort == GpuDrivenGaussianSortMode::Require &&
+      request.gpu_driven_gaussian_raster == GpuDrivenGaussianRasterMode::Require &&
+      request.gpu_driven_gaussian_tiles == GpuDrivenGaussianTileMode::Disabled &&
+      request.gpu_driven_gaussian_tile_raster == GpuDrivenGaussianTileRasterMode::Disabled;
+  const detail::GaussianPreparationOptions options{
+      .width = request.width, .height = request.height,
+      .prim_ids = &request.gaussian_prim_ids};
+  // AcquireFrame excludes outstanding submissions and exported targets.
+  // Resolve publishes the stream only after checking the device readbacks.
+  const bool ready = frame.gaussian_stream_ready;
+  frame.gaussian_stream_ready = false;
+  if (eligible && ready && frame.gaussian_stream_key &&
+      frame.gaussian_stream_adaptive_bounds == request.gaussian_adaptive_tile_bounds &&
+      frame.gaussian_stream_key->Matches(*request.snapshot, options)) {
+    // The indirect command, gathered records and verification readbacks
+    // all belong to this slot. Keep logical counts separate from dispatches.
+    ++frame_counters_.gaussian_gpu_stream_reuse_count;
+    for (const auto& batch : frame.gaussian_gpu_preparation.batches) {
+      frame_counters_.gaussian_gpu_preparation_candidate_count += batch.particle_count;
+    }
+    return GaussianGpuStageSelection::Selected;
+  }
+
+  // Invalidate before any stage can replace buffers or fail partway through.
+  frame.gaussian_stream_key.reset();
+  const auto preparation =
+      PrepareGaussianGpuPreparation(frame, *request.snapshot, request);
+  const auto sort = PrepareGaussianGpuSort(frame, request, preparation);
+  const auto raster = PrepareGaussianGpuRaster(frame, request, sort);
+  if (eligible && raster == GaussianGpuStageSelection::Selected) {
+    frame.gaussian_stream_key.emplace(*request.snapshot, options);
+    frame.gaussian_stream_adaptive_bounds = request.gaussian_adaptive_tile_bounds;
+  }
+  return raster;
+}
+
 std::uint64_t Renderer::Impl::PrepareGaussianCpuReference(const RenderRequest& request,
     bool required) {
   std::uint64_t preparation_ns{};

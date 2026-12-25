@@ -214,6 +214,9 @@ std::uint64_t Renderer::Impl::Submit(const RenderRequest& request) {
       target = nullptr;
     }
   } reset_active_target{active_target_};
+  if (frame.gaussian_stream_key && frame.target.shaders != request.shaders) {
+    frame.gaussian_stream_key.reset();
+  }
   EnsureTarget(frame.target, request.width, request.height, request.shaders,
       frame.cpu_readback_aovs, gaussian_tile_raster_images, gaussian_float_color);
   if (request.present) {
@@ -308,12 +311,7 @@ std::uint64_t Renderer::Impl::Submit(const RenderRequest& request) {
   SyncGaussianAttributes(*request.snapshot, resource_sync_mode);
   gaussian_attribute_upload_ns =
       ElapsedNanoseconds(gaussian_attribute_upload_start);
-  const auto gaussian_gpu_preparation =
-      PrepareGaussianGpuPreparation(frame, *request.snapshot, request);
-  const auto gaussian_gpu_sort =
-      PrepareGaussianGpuSort(frame, request, gaussian_gpu_preparation);
-  const auto gaussian_gpu_raster =
-      PrepareGaussianGpuRaster(frame, request, gaussian_gpu_sort);
+  const auto gaussian_gpu_raster = PrepareGaussianGpuStream(frame, request);
   const auto gaussian_gpu_tiles =
       PrepareGaussianGpuTiles(frame, request, gaussian_gpu_raster);
   PrepareGaussianGpuTileRaster(frame, request, gaussian_gpu_tiles);
@@ -379,31 +377,33 @@ std::uint64_t Renderer::Impl::Submit(const RenderRequest& request) {
   } else {
     RecordUploads(frame.command_buffer, false);
   }
-  if (frame.timestamp_pool != VK_NULL_HANDLE &&
-      frame.gaussian_gpu_preparation.selected) {
-    vkCmdWriteTimestamp(frame.command_buffer,
-        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, frame.timestamp_pool, 8);
+  if (!frame_counters_.gaussian_gpu_stream_reuse_count) {
+    if (frame.timestamp_pool != VK_NULL_HANDLE &&
+        frame.gaussian_gpu_preparation.selected) {
+      vkCmdWriteTimestamp(frame.command_buffer,
+          VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, frame.timestamp_pool, 8);
+    }
+    RecordGaussianGpuPreparation(frame.command_buffer, frame);
+    if (frame.timestamp_pool != VK_NULL_HANDLE &&
+        frame.gaussian_gpu_preparation.selected) {
+      vkCmdWriteTimestamp(frame.command_buffer,
+          VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, frame.timestamp_pool, 9);
+    }
+    if (frame.timestamp_pool != VK_NULL_HANDLE &&
+        frame.gaussian_gpu_sort.selected) {
+      vkCmdWriteTimestamp(frame.command_buffer,
+          VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+          frame.timestamp_pool, 4);
+    }
+    RecordGaussianGpuSort(frame.command_buffer, frame);
+    if (frame.timestamp_pool != VK_NULL_HANDLE &&
+        frame.gaussian_gpu_sort.selected) {
+      vkCmdWriteTimestamp(frame.command_buffer,
+          VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+          frame.timestamp_pool, 5);
+    }
+    RecordGaussianGpuRasterGather(frame.command_buffer, frame);
   }
-  RecordGaussianGpuPreparation(frame.command_buffer, frame);
-  if (frame.timestamp_pool != VK_NULL_HANDLE &&
-      frame.gaussian_gpu_preparation.selected) {
-    vkCmdWriteTimestamp(frame.command_buffer,
-        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, frame.timestamp_pool, 9);
-  }
-  if (frame.timestamp_pool != VK_NULL_HANDLE &&
-      frame.gaussian_gpu_sort.selected) {
-    vkCmdWriteTimestamp(frame.command_buffer,
-        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-        frame.timestamp_pool, 4);
-  }
-  RecordGaussianGpuSort(frame.command_buffer, frame);
-  if (frame.timestamp_pool != VK_NULL_HANDLE &&
-      frame.gaussian_gpu_sort.selected) {
-    vkCmdWriteTimestamp(frame.command_buffer,
-        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-        frame.timestamp_pool, 5);
-  }
-  RecordGaussianGpuRasterGather(frame.command_buffer, frame);
   if (frame.timestamp_pool != VK_NULL_HANDLE &&
       frame.gaussian_gpu_tiles.selected) {
     vkCmdWriteTimestamp(frame.command_buffer,
@@ -691,12 +691,14 @@ RenderResult Renderer::Impl::Resolve(std::uint64_t completion,
   result.cpu_timings.completion_wait_ns = wait_ns;
   result.cpu_timings.readback_ns = readback_ns;
   result.cpu_timings.gpu_execution_ns = ReadGpuExecutionNanoseconds(frame);
-  result.cpu_timings.gaussian_gpu_preparation_ns =
-      frame.gaussian_gpu_preparation.selected
-          ? ReadGpuTimestampSpanNanoseconds(frame, 8, 9)
-          : 0;
-  result.cpu_timings.gaussian_gpu_sort_ns =
-      ReadGaussianGpuSortNanoseconds(frame);
+  if (!frame_counters_.gaussian_gpu_stream_reuse_count) {
+    result.cpu_timings.gaussian_gpu_preparation_ns =
+        frame.gaussian_gpu_preparation.selected
+            ? ReadGpuTimestampSpanNanoseconds(frame, 8, 9)
+            : 0;
+    result.cpu_timings.gaussian_gpu_sort_ns =
+        ReadGaussianGpuSortNanoseconds(frame);
+  }
   result.cpu_timings.gaussian_gpu_tile_ns =
       ReadGaussianGpuTileNanoseconds(frame);
   result.cpu_timings.gaussian_raster_ns =
@@ -706,6 +708,7 @@ RenderResult Renderer::Impl::Resolve(std::uint64_t completion,
   ++frame_counters_.resolve_count;
   result.counters = frame_counters_;
   result.material_diagnostics = frame.material_diagnostics;
+  frame.gaussian_stream_ready = frame.gaussian_stream_key.has_value();
   frame.outstanding = false;
   frame.counters = {};
   frame.material_diagnostics.clear();

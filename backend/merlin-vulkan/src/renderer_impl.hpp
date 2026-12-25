@@ -471,6 +471,9 @@ public:
     GaussianGpuPreparationFrameResources gaussian_gpu_preparation;
     GaussianGpuSortFrameResources gaussian_gpu_sort;
     GaussianGpuRasterFrameResources gaussian_gpu_raster;
+    std::optional<extraction::GaussianPreparationKey> gaussian_stream_key;
+    bool gaussian_stream_adaptive_bounds{};
+    bool gaussian_stream_ready{};
     GaussianGpuTileFrameResources gaussian_gpu_tiles;
     GaussianGpuTileRasterFrameResources gaussian_gpu_tile_raster;
   };
@@ -622,6 +625,8 @@ public:
       const extraction::FrameSnapshot& snapshot,
       const RenderRequest& request);
 
+  GaussianGpuStageSelection PrepareGaussianGpuStream(FrameContext& frame,
+      const RenderRequest& request);
   GaussianGpuStageSelection PrepareGaussianGpuPreparation(
       FrameContext& frame, const extraction::FrameSnapshot& snapshot,
       const RenderRequest& request);

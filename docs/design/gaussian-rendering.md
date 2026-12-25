@@ -268,8 +268,53 @@ keeping the stream compatible. A frame that skips CPU preparation leaves the
 stream associated with the inputs that produced it. The next CPU consumer
 checks those saved inputs before reusing it.
 
-Any GPU reuse also needs compatibility and completion checks for the cached
-stage's backend-owned buffers and execution options. Camera-motion predictors
+The Windows Release test `merlin-vulkan-gaussian-raster` passed on NVIDIA
+RTX A5000 (Vulkan 1.4.329) and AMD Radeon(TM) Graphics (1.4.315) at
+`ad029b0`. After GPU-only frames including a camera edit, returning to the
+original view hit the CPU cache with zero preparation time. Color, depth,
+primId, and instanceId matched the original CPU-sorted frame exactly on
+each device. Switching back to the edited view forced fresh preparation.
+
+#### Vulkan sorted-stream experiment
+
+Set `RenderRequest::reuse_gaussian_gpu_stream` on the native Vulkan request
+to opt in. Preparation, sort and raster must all be `Require`, with tile
+binning, tile raster and CPU reference validation disabled. The default
+remains off. Each frame slot retains its own gathered records, indirect
+command and verification readbacks. No additional GPU stream is allocated.
+The key retains the immutable Gaussian table until the slot is repurposed.
+
+Only a successful resolve makes a slot eligible. Outstanding submissions
+and exported targets cannot supply another frame's stream. In addition to
+the CPU key above, shader paths and adaptive bounds must match. A miss or
+ineligible request invalidates the key before changing stage resources.
+A hit increments `FrameCounters::gaussian_gpu_stream_reuse_count`, skips
+preparation, radix sort and gather, and draws again with current frame
+state. Visible and sorted counts describe the retained data. Dispatch
+counts and device times for skipped stages are zero.
+
+Run `ctest --test-dir <build> -V -R merlin-vulkan-gaussian-raster` for
+exact color, depth, primId and instanceId comparisons with fresh GPU draws.
+The test changes the scene, camera, extent, adaptive bounds and picking IDs,
+changes clear color on a hit, exercises two outstanding submissions and
+checks recovery after a missing sort shader.
+
+Local Windows Release results with MSVC 19.51, Vulkan SDK 1.4.350.0,
+Slang 2026.8 and validation enabled. Each row reports independent median
+GPU timestamps in microseconds over 21 cycles of forced rebuild, cache fill
+and hit for 3,200 splats at 64 × 64 with four AOV readbacks.
+
+| Device | Fresh preparation | Fresh sort | Fresh GPU total | Hit GPU total |
+| --- | ---: | ---: | ---: | ---: |
+| NVIDIA RTX A5000 | 10.464 | 87.296 | 146.336 | 35.584 |
+| AMD Radeon(TM) Graphics | 33.280 | 204.720 | 386.840 | 85.760 |
+
+Hits eliminated two preparation dispatches, 33 sort dispatches and one
+gather. Clocks and power were unpinned. This small static fixture measures
+GPU execution only. End-to-end savings and hit rates on moving production
+scenes remain unmeasured.
+
+Camera-motion predictors
 may guide work only when expanded bounds and periodic comparison with fresh
 preparation establish conservative coverage. Selective color-tile reuse
 requires explicit temporal-error limits and measured savings.
