@@ -31,6 +31,28 @@ resize generation. They do not share native handles or synchronization:
 `VkImage`, `VkDevice`, semaphores, queue ownership, layouts, `MTLTexture`,
 and Metal command completion remain private to their respective implementations.
 
+## Hydra render statistics
+
+Hosts can call `HdRenderDelegate::GetRenderStats()` after rendering without
+enabling regression logging. The query reads counters without submitting work,
+waiting for GPU completion, mapping buffers or consuming frame diagnostics.
+
+| Dictionary keys | Meaning |
+| --- | --- |
+| `hgi_transfer_mode`, `hgi_fallback_reason` | Selected Vulkan bridge mode and fallback reason as strings |
+| `hgi_gpu_copy_count`, `hgi_gpu_copy_bytes` | Submitted GPU copies |
+| `hgi_cpu_upload_count`, `hgi_cpu_upload_bytes` | CPU uploads to Hgi textures |
+| `hgi_cpu_download_count`, `hgi_cpu_download_bytes` | Demand-driven downloads from Hgi textures |
+| `cpu_readback_aov_count`, `readback_bytes` | Renderer readbacks across resolved submissions, including fallback retries |
+
+All counts and byte totals are cumulative `std::uint64_t` values. Metal bridge
+builds also expose the bridge keys with the `hgi_metal_` prefix in place of
+`hgi_`. The renderer readback keys are common to both backends.
+
+For HgiVulkan, convergence requires at least one completed copy into the
+retained target. Later submissions can remain in flight. Replacing the target
+starts a new wait for its first copy.
+
 ## Transfer tiers
 
 | Tier | Mode | Policy |

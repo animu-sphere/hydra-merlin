@@ -1241,6 +1241,7 @@ struct ParsedMaterial {
   std::optional<merlin::TextureDescriptor> normal_texture;
   merlin::SamplerDescriptor normal_sampler;
   std::string normal_diagnostic;
+  std::string emission_diagnostic;
   struct ImageInput {
     std::optional<merlin::TextureDescriptor> texture;
     merlin::SamplerDescriptor sampler;
@@ -2340,6 +2341,19 @@ ParsedMaterial ParseMaterialResource(const SdfPath& path,
   }
 
   result.preview_surface = true;
+  if (surface->inputConnections.contains(TfToken("emissiveColor"))) {
+    result.emission_diagnostic =
+        "emissiveColor connections are unsupported; using zero emission";
+  } else if (const auto* value = FindParameter(*surface, "emissiveColor")) {
+    merlin::Vec4 color{};
+    const auto valid = [](float v) { return std::isfinite(v) && v >= 0.0F; };
+    if (ReadColor(*value, color) && valid(color.x) && valid(color.y) && valid(color.z)) {
+      result.material.parameters.emissive_radiance = {color.x, color.y, color.z};
+    } else {
+      result.emission_diagnostic =
+          "emissiveColor requires finite nonnegative RGB; using zero emission";
+    }
+  }
   if (const auto* value = FindParameter(*surface, "diffuseColor")) {
     (void)ReadColor(*value, result.material.parameters.base_color);
   }
@@ -2689,6 +2703,11 @@ public:
     return pending_gpu_driven_gaussian_
                ? pending_gpu_driven_gaussian_->settings
                : gpu_driven_gaussian_;
+  }
+
+  void AddReadbackStats(VtDictionary& stats) const {
+    stats["cpu_readback_aov_count"] = VtValue(readback_count_.load());
+    stats["readback_bytes"] = VtValue(readback_bytes_.load());
   }
 
   [[nodiscard]] HdMerlinViewportFrame GetLatestViewportFrame() const {
@@ -3696,12 +3715,18 @@ public:
       }
     }
 #endif
-    auto result = renderer_->Resolve(token);
+    const auto resolve = [&](auto submission) {
+      auto frame = renderer_->Resolve(submission);
+      readback_count_ += frame.telemetry.cpu_readback_aov_count;
+      readback_bytes_ += frame.telemetry.readback_bytes;
+      return frame;
+    };
+    auto result = resolve(token);
     if (gpu_copy_failed) {
       for (auto& product : request.products) {
         product.cpu_readback = true;
       }
-      result = renderer_->Resolve(renderer_->Submit(request));
+      result = resolve(renderer_->Submit(request));
       gpu_copied_buffers.clear();
     }
     latest_viewport_frame_.timings = result.timings;
@@ -4418,6 +4443,8 @@ private:
   std::map<SdfPath, DomeLight> dome_lights_;
   bool dome_background_visible_{true};
   bool hidden_surface_prepass_{};
+  std::atomic<std::uint64_t> readback_count_{};
+  std::atomic<std::uint64_t> readback_bytes_{};
   HdMerlinViewportFrame latest_viewport_frame_;
   mutable std::uint64_t diagnostic_cursor_{};
 };
@@ -4607,6 +4634,11 @@ public:
         ReportHydraDiagnostic(
             "hydra.material.translation", GetId(), parsed.diagnostic,
             merlin::DiagnosticDisposition::Fallback, "constant-material");
+      }
+      if (!parsed.emission_diagnostic.empty()) {
+        ReportHydraDiagnostic("hydra.material.emission", GetId(),
+            parsed.emission_diagnostic, merlin::DiagnosticDisposition::Fallback,
+            "zero-emission");
       }
       if (!parsed.normal_diagnostic.empty()) {
         ReportHydraDiagnostic("hydra.material.normal-map", GetId(),
@@ -6500,7 +6532,7 @@ bool HdMerlinRenderBuffer::Allocate(const GfVec3i& dimensions, HdFormat format,
   const bool recreation = has_target && !reusable_target;
   if (!reusable_target) {
     DestroyHgiTargetLocked();
-    hgi_vulkan_copy_submission_serial_ = 0;
+    first_vulkan_copy_serial_ = 0;
   }
   dimensions_ = dimensions;
   format_ = format;
@@ -6723,25 +6755,27 @@ bool HdMerlinRenderBuffer::CopyAov(
 #endif
     return false;
   }
-  const bool previous_copy_complete =
-      hgi_vulkan_copy_submission_serial_ != 0 &&
-      hgi_vulkan_bridge_->IsCopyComplete(
-          hgi_vulkan_copy_submission_serial_);
+  // Hgi may retire copies several frames late. A newer pending submission
+  // must never move the completion threshold for this target.
+  const bool initialized = gpu_copy_ready_ ||
+      hgi_vulkan_bridge_->IsCopyComplete(first_vulkan_copy_serial_);
   std::uint64_t submission_serial{};
   if (!hgi_vulkan_bridge_->Copy(hgi_vulkan_target_, std::move(source),
           std::move(backend), submission_serial)) {
     hgi_vulkan_bridge_->DestroyTarget(&hgi_vulkan_target_);
     gpu_only_ = false;
     gpu_copy_ready_ = false;
-    hgi_vulkan_copy_submission_serial_ = 0;
+    first_vulkan_copy_serial_ = 0;
     return false;
   }
-  hgi_vulkan_copy_submission_serial_ = submission_serial;
+  if (first_vulkan_copy_serial_ == 0) {
+    first_vulkan_copy_serial_ = submission_serial;
+  }
   gpu_only_ = true;
   // The copy submitted above is intentionally asynchronous. Keep the buffer
   // unconverged until an earlier copy into the same retained target has
   // completed, so a host cannot stop on the target's initial black contents.
-  gpu_copy_ready_ = previous_copy_complete;
+  gpu_copy_ready_ = initialized;
   return true;
 }
 
@@ -6790,7 +6824,7 @@ void HdMerlinRenderBuffer::_Deallocate() {
   gpu_only_ = false;
   gpu_copy_ready_ = false;
   converged_ = false;
-  hgi_vulkan_copy_submission_serial_ = 0;
+  first_vulkan_copy_serial_ = 0;
   data_.clear();
 }
 
@@ -6837,7 +6871,7 @@ void HdMerlinRenderBuffer::DestroyHgiTargetLocked() {
 #else
   hgi_metal_target_ = {};
 #endif
-  hgi_vulkan_copy_submission_serial_ = 0;
+  first_vulkan_copy_serial_ = 0;
   gpu_copy_ready_ = false;
 }
 
@@ -7190,6 +7224,33 @@ void HdMerlinRenderDelegate::SetGpuDrivenGaussianSettings(
     merlin::render::GpuDrivenGaussianSettings settings) {
   RequestGpuDrivenGaussianSettings(
       settings, HdMerlinRenderSettingsTokens->gpuDrivenGaussianMode);
+}
+
+VtDictionary HdMerlinRenderDelegate::GetRenderStats() const {
+  VtDictionary stats;
+  impl_->bridge->AddReadbackStats(stats);
+  const auto add = [&](const std::string& prefix, std::string_view mode,
+                       std::string_view reason, const auto& counters) {
+    stats[prefix + "transfer_mode"] = VtValue(std::string(mode));
+    stats[prefix + "fallback_reason"] = VtValue(std::string(reason));
+    stats[prefix + "gpu_copy_count"] = VtValue(counters.gpu_copy_count);
+    stats[prefix + "gpu_copy_bytes"] = VtValue(counters.gpu_copy_bytes);
+    stats[prefix + "cpu_upload_count"] = VtValue(counters.cpu_upload_count);
+    stats[prefix + "cpu_upload_bytes"] = VtValue(counters.cpu_upload_bytes);
+    stats[prefix + "cpu_download_count"] = VtValue(counters.cpu_download_count);
+    stats[prefix + "cpu_download_bytes"] = VtValue(counters.cpu_download_bytes);
+  };
+  const auto vk = impl_->hgi_vulkan_bridge->status();
+  add("hgi_", HdMerlinHgiVulkanTransferModeName(vk.selected_mode),
+      HdMerlinHgiVulkanFallbackReasonName(vk.fallback_reason),
+      impl_->hgi_vulkan_bridge->telemetry());
+#ifdef MERLIN_HYDRA2_ENABLE_HGI_METAL_BRIDGE
+  const auto metal = impl_->hgi_metal_bridge->status();
+  add("hgi_metal_", HdMerlinHgiMetalTransferModeName(metal.selected_mode),
+      HdMerlinHgiMetalFallbackReasonName(metal.fallback_reason),
+      impl_->hgi_metal_bridge->telemetry());
+#endif
+  return stats;
 }
 
 HdMerlinViewportFrame

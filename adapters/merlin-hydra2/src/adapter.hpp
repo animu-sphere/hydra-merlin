@@ -135,7 +135,7 @@ private:
   bool gpu_only_{};
   bool gpu_copy_ready_{};
   bool converged_{};
-  std::uint64_t hgi_vulkan_copy_submission_serial_{};
+  std::uint64_t first_vulkan_copy_serial_{};
   std::size_t map_count_{};
   std::vector<std::uint8_t> data_;
 };
@@ -205,6 +205,7 @@ public:
   void SetGpuDrivenGaussianSettings(
       merlin::render::GpuDrivenGaussianSettings settings);
   [[nodiscard]] HdMerlinViewportFrame GetLatestViewportFrame() const;
+  VtDictionary GetRenderStats() const override;
 
 private:
   void ApplyInitialRenderSettings();
