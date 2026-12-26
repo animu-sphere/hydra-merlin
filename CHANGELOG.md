@@ -10,6 +10,8 @@ after its public API and release process are established.
 
 ### Added
 
+- Hydra hosts can query Hgi transfer modes, fallback reasons, transfer counts
+  and byte totals through `GetRenderStats()` without enabling regression logging.
 - The [glTF host session](formations/gltf-host-session/README.md) opens
   `.gltf` and `.glb` directly in usdview with Merlin using the pinned
   usd-gltf-plugins v0.18.0 Lookdev package on Windows.
@@ -62,6 +64,10 @@ after its public API and release process are established.
 
 ### Fixed
 
+- Static views now converge once the first HgiVulkan copy into the current
+  target completes, even when later submissions remain in flight.
+- Hydra preserves constant UsdPreviewSurface `emissiveColor` in scene-linear
+  RGB and reports unsupported connections or invalid values.
 - The MaterialX artifact generator resolves relative XIncludes from the
   input document's directory. An explicitly selected Chess Set material can
   compile when its unsupported subsurface lobe has zero weight.

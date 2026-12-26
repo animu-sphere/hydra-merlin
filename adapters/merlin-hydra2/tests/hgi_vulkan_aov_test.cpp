@@ -141,7 +141,30 @@ int main(int argc, char** argv) try {
     Check(backend->statistics().validation_messages == 0, "renderer validation failed");
     return reference;
   };
+  // A host renders once per frame. Do not Map or pump extra Hgi frames to
+  // retire copies before submitting the next one.
+  extractor.Apply(world, world.Commit());
+  merlin::render::RenderRequest still;
+  still.snapshot = extractor.snapshot();
+  still.width = 32;
+  still.height = 32;
+  still.products = {{merlin::Aov::Color, false}};
+  Check(color.Allocate(GfVec3i(32, 32, 1), formats[0], false), "color allocation failed");
+  for (int frame = 0; frame < 8 && !color.IsConverged(); ++frame) {
+    hgi->StartFrame();
+    const auto token = backend->Submit(still);
+    Check(color.CopyAov(exporter->AcquireAovImage(token, merlin::Aov::Color), backend),
+        "still color copy failed");
+    (void)backend->Resolve(token);
+    color.SetConverged(true);
+    Check(!color.IsConverged() || bridge->telemetry().gpu_copy_completion_count > 0,
+        "converged on uninitialized color");
+    hgi->EndFrame();
+  }
+  Check(color.IsConverged(), "still color failed to converge");
   const auto first = render(64, 32, true);
+  color.SetConverged(true);
+  Check(!color.IsConverged(), "new target inherited convergence");
   Check(std::any_of(first.depth.pixels.begin(), first.depth.pixels.end(),
       [](float value) { return value < 1.0F; }), "fixture has no visible triangle");
   instance.transform.values[12] = 0.25F;

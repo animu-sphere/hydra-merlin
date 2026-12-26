@@ -337,6 +337,9 @@ implemented:
   hemisphere rule. Conventional Vulkan binds the normal texture at set 0
   binding 1 and native Metal at texture/sampler 1; bindless, argument-table
   and GPU Scene paths read its table slots from the material.
+- UsdPreviewSurface `emissiveColor` accepts finite nonnegative scene-linear RGB
+  constants before the output transform. Connections and invalid values produce
+  `hydra.material.emission` and use zero emission.
 - UsdPreviewSurface `normal` <- `UsdUVTexture` is ingested when its
   scale/bias express the `2t - 1` decode (optionally with a negated green
   channel or scaled xy); identity scale/bias decodes as `2t - 1` with a

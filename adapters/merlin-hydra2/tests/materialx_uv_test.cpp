@@ -52,7 +52,10 @@ public:
   }
   merlin::render::RenderResult Resolve(merlin::render::CompletionToken,
       std::chrono::nanoseconds) override {
-    return {};
+    merlin::render::RenderResult result;
+    result.telemetry.cpu_readback_aov_count = 1;
+    result.telemetry.readback_bytes = 1024;
+    return result;
   }
 
   std::shared_ptr<const merlin::extraction::FrameSnapshot> snapshot;
@@ -105,12 +108,15 @@ void VerifyStandardSurface(const char* texture_path) {
   auto state = std::make_shared<HdRenderPassState>();
   state->SetViewport(GfVec4d(0.0, 0.0, 16.0, 16.0));
   auto pass = delegate.CreateRenderPass(index.get(), HdRprimCollection());
-  const auto sync = [&] {
+  const auto submit = [&] {
     HdDirtyBits bits = HdMaterial::AllDirty;
     material->Sync(&source, nullptr, &bits);
     Check(bits == HdMaterial::Clean, "material dirty bits were not consumed");
     pass->Execute(state, {});
     Check(backend->snapshot != nullptr, "no adapter snapshot submitted");
+  };
+  const auto sync = [&] {
+    submit();
     const auto& materials = backend->snapshot->materials;
     const auto record = std::find_if(materials.begin(), materials.end(), [](const auto& item) {
       return merlin::HasMaterialFeature(item.features, merlin::MaterialFeature::ForwardSpecular);
@@ -368,6 +374,48 @@ void VerifyStandardSurface(const char* texture_path) {
         default_tint.parameters.transmission_color.y == 1.0F &&
         default_tint.parameters.transmission_color.z == 1.0F,
       "transmission did not recover with the default white tint");
+
+  surface = {};
+  surface.nodeTypeId = TfToken("UsdPreviewSurface");
+  surface.parameters[TfToken("diffuseColor")] = VtValue(GfVec3f(0.0F));
+  const TfToken emission("emissiveColor");
+  surface.parameters[emission] = VtValue(GfVec3f(1.0F, 0.3F, 0.02F));
+  const auto preview = [&] {
+    submit();
+    const auto& materials = backend->snapshot->materials;
+    const auto record = std::find_if(materials.begin(), materials.end(), [&](const auto& item) {
+      return item.material == default_tint.material;
+    });
+    Check(record != materials.end(), "lost material after switching to Preview Surface");
+    return record->parameters.emissive_radiance;
+  };
+  auto before = delegate.GetRenderStats();
+  const auto orange = preview();
+  Check(orange.x == 1.0F && orange.y == 0.3F && orange.z == 0.02F,
+      "Preview Surface lost scene-linear emission");
+  surface.inputConnections[emission] = {{image_path, out}};
+  Check(preview().x == 0.0F, "unsupported emission retained stale radiance");
+  const auto diagnostics = delegate.GetLatestViewportFrame().diagnostics;
+  Check(std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& item) {
+    return item.code == "hydra.material.emission" && item.source == path.GetString() &&
+           item.message.find("emissiveColor") != std::string::npos;
+  }), "missing connected emission diagnostic");
+  const HdRenderDelegate& host = delegate;
+  auto stats = host.GetRenderStats();
+  Check(stats == host.GetRenderStats(), "reading render stats changed counters");
+  Check(stats["hgi_transfer_mode"].IsHolding<std::string>() &&
+        stats["hgi_fallback_reason"].IsHolding<std::string>(),
+      "missing Hgi transfer status");
+  for (const auto* key : {"hgi_gpu_copy_count", "hgi_gpu_copy_bytes",
+           "hgi_cpu_upload_count", "hgi_cpu_upload_bytes",
+           "hgi_cpu_download_count", "hgi_cpu_download_bytes"}) {
+    Check(stats[key].Get<std::uint64_t>() == 0, "unexpected Hgi transfer");
+  }
+  Check(stats["cpu_readback_aov_count"].Get<std::uint64_t>() ==
+            before["cpu_readback_aov_count"].Get<std::uint64_t>() + 2 &&
+        stats["readback_bytes"].Get<std::uint64_t>() ==
+            before["readback_bytes"].Get<std::uint64_t>() + 2048,
+      "renderer readback totals did not accumulate");
 }
 
 } // namespace
