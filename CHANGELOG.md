@@ -8,6 +8,8 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+## [0.18.4] - 2026-12-26
+
 ### Added
 
 - Hydra hosts can query Hgi transfer modes, fallback reasons, transfer counts
@@ -1619,7 +1621,8 @@ after its public API and release process are established.
 Granular pre-release progress is retained in the
 [delivery history](docs/reports/delivery-history.md).
 
-[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.3...main
+[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.4...main
+[0.18.4]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.3...v0.18.4
 [0.18.3]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.0...v0.18.1
