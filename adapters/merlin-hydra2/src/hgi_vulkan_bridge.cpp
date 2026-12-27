@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <exception>
 #include <type_traits>
 
@@ -254,6 +255,118 @@ HgiFormat HdMerlinHgiFormatForRenderBuffer(HdFormat format) noexcept {
   }
 }
 
+struct HdMerlinHgiVulkanBridge::Readback {
+#if defined(MERLIN_HYDRA2_HAVE_HGI_VULKAN_NATIVE)
+  VkDevice device{};
+  VkBuffer buffer{};
+  VkDeviceMemory memory{};
+  VkDeviceSize capacity{};
+  void* mapped{};
+  bool coherent{};
+
+  ~Readback() {
+    if (mapped) {
+      vkUnmapMemory(device, memory);
+    }
+    if (buffer) {
+      vkDestroyBuffer(device, buffer, nullptr);
+    }
+    if (memory) {
+      vkFreeMemory(device, memory, nullptr);
+    }
+  }
+
+  bool Allocate(HgiVulkanDevice& owner, VkDeviceSize size) {
+    device = owner.GetVulkanDevice();
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.size = size;
+    info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vkCreateBuffer(device, &info, nullptr, &buffer) != VK_SUCCESS) {
+      return false;
+    }
+    VkMemoryRequirements requirements{};
+    vkGetBufferMemoryRequirements(device, buffer, &requirements);
+    VkPhysicalDeviceMemoryProperties properties{};
+    vkGetPhysicalDeviceMemoryProperties(owner.GetVulkanPhysicalDevice(), &properties);
+    // Prefer cached memory over upload-oriented write-combined heaps.
+    std::uint32_t type = properties.memoryTypeCount;
+    for (std::uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
+      const auto flags = properties.memoryTypes[i].propertyFlags;
+      if ((requirements.memoryTypeBits & (1U << i)) &&
+          (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
+        type = i;
+        if (flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) {
+          break;
+        }
+      }
+    }
+    if (type == properties.memoryTypeCount) {
+      return false;
+    }
+    const auto flags = properties.memoryTypes[type].propertyFlags;
+    VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    allocation.allocationSize = requirements.size;
+    allocation.memoryTypeIndex = type;
+    if (vkAllocateMemory(device, &allocation, nullptr, &memory) != VK_SUCCESS ||
+        vkBindBufferMemory(device, buffer, memory, 0) != VK_SUCCESS ||
+        vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS) {
+      return false;
+    }
+    coherent = (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
+    capacity = size;
+    return true;
+  }
+
+  void Record(HgiVulkanCommandBuffer* commands, HgiVulkanTexture& texture) const {
+    const auto& desc = texture.GetDescriptor();
+    const auto layout = texture.GetImageLayout();
+    const auto access = HgiVulkanTexture::GetDefaultAccessFlags(desc.usage);
+    texture.LayoutBarrier(commands, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        access | VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+
+    VkBufferImageCopy region{};
+    region.imageSubresource.aspectMask = (desc.usage & HgiTextureUsageBitsDepthTarget)
+        ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    region.imageSubresource.layerCount = 1;
+    region.imageExtent = {static_cast<std::uint32_t>(desc.dimensions[0]),
+        static_cast<std::uint32_t>(desc.dimensions[1]), 1};
+    const auto cmd = commands->GetVulkanCommandBuffer();
+    vkCmdCopyImageToBuffer(cmd, texture.GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        buffer, 1, &region);
+    texture.LayoutBarrier(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout,
+        VK_ACCESS_TRANSFER_READ_BIT, access, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT);
+
+    // Make this copy visible to the CPU and order the next AOV's write.
+    VkBufferMemoryBarrier barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = buffer;
+    barrier.size = VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        0, 0, nullptr, 1, &barrier, 0, nullptr);
+  }
+
+  bool Read(void* data, std::size_t size) const {
+    if (!coherent) {
+      VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
+      range.memory = memory;
+      range.size = VK_WHOLE_SIZE;
+      if (vkInvalidateMappedMemoryRanges(device, 1, &range) != VK_SUCCESS) {
+        return false;
+      }
+    }
+    std::memcpy(data, mapped, size);
+    return true;
+  }
+#endif
+};
+
 HdMerlinHgiVulkanBridge::HdMerlinHgiVulkanBridge(bool enabled)
     : enabled_(enabled),
       status_(HdMerlinEvaluateHgiVulkanBridgeSupport(
@@ -457,9 +570,12 @@ void HdMerlinHgiVulkanBridge::DestroyTarget(HgiTextureHandle* target) {
     std::scoped_lock lock(mutex_);
     ++telemetry_.target_orphans;
   }
-  std::scoped_lock lock(mutex_);
+  std::scoped_lock lock(readback_mutex_, mutex_);
   if (outstanding_targets_ != 0) {
     --outstanding_targets_;
+    if (outstanding_targets_ == 0) {
+      readback_.reset();
+    }
   }
 }
 
@@ -526,30 +642,49 @@ bool HdMerlinHgiVulkanBridge::Download(
     if (!commands) {
       return false;
     }
+#if defined(MERLIN_HYDRA2_HAVE_HGI_VULKAN_NATIVE)
+    auto* native = dynamic_cast<HgiVulkanBlitCmds*>(commands.get());
+    auto* texture = dynamic_cast<HgiVulkanTexture*>(target.Get());
+    if (!native || !texture) {
+      return false;
+    }
+    const auto& desc = texture->GetDescriptor();
+    if ((desc.format != HgiFormatFloat32 && desc.format != HgiFormatInt32) ||
+        byte_size != static_cast<std::size_t>(desc.dimensions[0]) * desc.dimensions[1] * 4U) {
+      return false;
+    }
+    // Serialize reuse through the fence and memcpy. Completion handlers
+    // take mutex_, so keep that lock free during submission.
+    std::scoped_lock readback_lock(readback_mutex_);
+    if (!readback_ || readback_->capacity < byte_size) {
+      auto next = std::make_unique<Readback>();
+      if (!next->Allocate(*texture->GetDevice(), byte_size)) {
+        return false;
+      }
+      readback_ = std::move(next);
+    }
+    commands->PushDebugGroup("Merlin demand-driven AOV download");
+    if (!native->GetCommandBuffer()) {
+      return false;
+    }
+    readback_->Record(native->GetCommandBuffer(), *texture);
+#else
+    commands->PushDebugGroup("Merlin demand-driven AOV download");
     HgiTextureGpuToCpuOp download;
     download.gpuSourceTexture = target;
     download.cpuDestinationBuffer = data;
     download.destinationBufferByteSize = byte_size;
-    commands->PushDebugGroup("Merlin demand-driven AOV download");
-#if defined(MERLIN_HYDRA2_HAVE_HGI_VULKAN_NATIVE)
-    auto* native = dynamic_cast<HgiVulkanBlitCmds*>(commands.get());
-    if (native == nullptr || native->GetCommandBuffer() == nullptr) {
-      return false;
-    }
-    // Hgi reuses the texture's staging buffer across downloads. Its image
-    // barrier does not order writes to that buffer from an earlier Map.
-    VkMemoryBarrier staging{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    staging.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT;
-    staging.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(native->GetCommandBuffer()->GetVulkanCommandBuffer(),
-        VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &staging, 0, nullptr, 0, nullptr);
-#endif
     commands->CopyTextureGpuToCpu(download);
+#endif
     commands->PopDebugGroup();
     // Map promises completed CPU data. Wait for this submission's fence,
     // never for the entire device, and keep the target alive through the copy.
     hgi->SubmitCmds(commands.get(), HgiSubmitWaitTypeWaitUntilCompleted);
+#if defined(MERLIN_HYDRA2_HAVE_HGI_VULKAN_NATIVE)
+    if (!readback_->Read(data, byte_size)) {
+      return false;
+    }
+#endif
   } catch (const std::exception&) {
     return false;
   }

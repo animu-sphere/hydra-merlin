@@ -133,6 +133,8 @@ int main(int argc, char** argv) try {
       buffer->Unmap();
     }
     const auto after = bridge->telemetry();
+    std::cout << width << 'x' << height << " depth and IDs download (ms): "
+              << (after.cpu_download_ns - before.cpu_download_ns) / 1.0e6 << '\n';
     Check(after.cpu_download_count == before.cpu_download_count + 3,
         "Map did not cache one download per AOV");
     Check(after.cpu_download_bytes == before.cpu_download_bytes + width * height * 12U,
@@ -171,6 +173,9 @@ int main(int argc, char** argv) try {
   world.UpdateInstance(handle, instance, merlin::ChangeAspect::Transform);
   const auto moved = render(64, 32, false);
   Check(first.depth.pixels != moved.depth.pixels, "motion did not change depth image");
+  for (int i = 0; i < 6; ++i) {
+    (void)render(2560, 1440, i == 0);
+  }
   (void)render(65, 33, true);
   world.Remove(handle);
   const auto removed = render(65, 33, false);

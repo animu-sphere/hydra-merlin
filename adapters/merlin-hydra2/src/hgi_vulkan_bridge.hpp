@@ -235,6 +235,9 @@ private:
       HdMerlinHgiVulkanFallbackReason reason) noexcept;
 
   const bool enabled_;
+  struct Readback;
+  std::mutex readback_mutex_;
+  std::unique_ptr<Readback> readback_;
   mutable std::mutex mutex_;
   Hgi* hgi_{};
   std::uint64_t outstanding_targets_{};
