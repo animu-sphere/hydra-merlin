@@ -190,8 +190,11 @@ color Map/upload in GPU-copy phases. Measured release evidence belongs in the
 Native HgiVulkan now copies bound depth/ID products as well as color. A D32
 depth target supplies host depth composition; R32 ID targets preserve the
 renderer bits. Selection and CPU consumers call Map to download the current
-non-color target once. The target owns its lifetime through the submission
-wait; staging writes are ordered on reuse. A new GPU copy invalidates the CPU
+non-color target once. On the first Map the bridge allocates a shared transfer
+buffer, preferring host-cached memory among compatible host-visible types.
+Each download waits for its submission, invalidates non-coherent memory and
+copies the pixels before another Map can reuse the buffer. The buffer grows
+on demand and retires with the last target. A new GPU copy invalidates the CPU
 cache. Mixed/multiple consumers and bridge failures retain eager Tier 0.
 `hgi_cpu_download_count`, `hgi_cpu_download_bytes` and `hgi_cpu_download_ns`
 are cumulative bridge telemetry, separate from renderer image readback.
