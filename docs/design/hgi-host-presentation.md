@@ -34,16 +34,24 @@ and Metal command completion remain private to their respective implementations.
 ## Hydra render statistics
 
 Hosts can call `HdRenderDelegate::GetRenderStats()` after rendering without
-enabling regression logging. The query reads counters without submitting work,
+enabling regression logging. The query reads cached values without submitting work,
 waiting for GPU completion, mapping buffers or consuming frame diagnostics.
 
 | Dictionary keys | Meaning |
 | --- | --- |
+| `timing_frame` | Delegate-local sequence number of the latest resolved frame, starting at 1 |
+| `completion_wait_ns` | Nanoseconds the CPU spent waiting for that submission to complete |
+| `gpu_execution_ns` | GPU execution time in nanoseconds, omitted when unavailable |
 | `hgi_transfer_mode`, `hgi_fallback_reason` | Selected Vulkan bridge mode and fallback reason as strings |
 | `hgi_gpu_copy_count`, `hgi_gpu_copy_bytes` | Submitted GPU copies |
 | `hgi_cpu_upload_count`, `hgi_cpu_upload_bytes` | CPU uploads to Hgi textures |
 | `hgi_cpu_download_count`, `hgi_cpu_download_bytes` | Demand-driven downloads from Hgi textures |
 | `cpu_readback_aov_count`, `readback_bytes` | Renderer readbacks across resolved submissions, including fallback retries |
+
+The three timing keys are `std::uint64_t` values and are absent before the
+first frame resolves. Each frame replaces the previous timings. If a GPU copy
+fails, the timings describe only the final CPU readback submission. A zero
+CPU wait is valid. CPU wait and GPU execution can overlap.
 
 All counts and byte totals are cumulative `std::uint64_t` values. Metal bridge
 builds also expose the bridge keys with the `hgi_metal_` prefix in place of

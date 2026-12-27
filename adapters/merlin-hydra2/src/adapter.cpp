@@ -2705,9 +2705,21 @@ public:
                : gpu_driven_gaussian_;
   }
 
-  void AddReadbackStats(VtDictionary& stats) const {
+  void AddRenderStats(VtDictionary& stats) const {
     stats["cpu_readback_aov_count"] = VtValue(readback_count_.load());
     stats["readback_bytes"] = VtValue(readback_bytes_.load());
+    TimingStats timing;
+    {
+      std::scoped_lock lock(timing_mutex_);
+      timing = timing_stats_;
+    }
+    if (timing.frame != 0) {
+      stats["timing_frame"] = VtValue(timing.frame);
+      stats["completion_wait_ns"] = VtValue(timing.completion_wait_ns);
+      if (timing.gpu_execution_ns != 0) {
+        stats["gpu_execution_ns"] = VtValue(timing.gpu_execution_ns);
+      }
+    }
   }
 
   [[nodiscard]] HdMerlinViewportFrame GetLatestViewportFrame() const {
@@ -3773,6 +3785,12 @@ public:
     latest_viewport_frame_.instances = snapshot->instances.size();
     latest_viewport_frame_.lights = snapshot->lights.size();
     latest_viewport_frame_.available = true;
+    {
+      std::scoped_lock timing_lock(timing_mutex_);
+      ++timing_stats_.frame;
+      timing_stats_.completion_wait_ns = result.timings.completion_wait_ns;
+      timing_stats_.gpu_execution_ns = result.timings.gpu_execution_ns;
+    }
     const auto renderer_statistics = renderer_->statistics();
     if (EnvironmentFlagEnabled("MERLIN_HYDRA2_ENABLE_VALIDATION") &&
         renderer_statistics.validation_messages != 0) {
@@ -4445,6 +4463,14 @@ private:
   bool hidden_surface_prepass_{};
   std::atomic<std::uint64_t> readback_count_{};
   std::atomic<std::uint64_t> readback_bytes_{};
+  // The main mutex spans Resolve. Stats readers must not wait for the GPU.
+  struct TimingStats {
+    std::uint64_t frame{};
+    std::uint64_t completion_wait_ns{};
+    std::uint64_t gpu_execution_ns{};
+  };
+  mutable std::mutex timing_mutex_;
+  TimingStats timing_stats_;
   HdMerlinViewportFrame latest_viewport_frame_;
   mutable std::uint64_t diagnostic_cursor_{};
 };
@@ -7228,7 +7254,7 @@ void HdMerlinRenderDelegate::SetGpuDrivenGaussianSettings(
 
 VtDictionary HdMerlinRenderDelegate::GetRenderStats() const {
   VtDictionary stats;
-  impl_->bridge->AddReadbackStats(stats);
+  impl_->bridge->AddRenderStats(stats);
   const auto add = [&](const std::string& prefix, std::string_view mode,
                        std::string_view reason, const auto& counters) {
     stats[prefix + "transfer_mode"] = VtValue(std::string(mode));

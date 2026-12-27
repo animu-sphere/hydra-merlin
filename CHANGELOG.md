@@ -8,6 +8,11 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+### Added
+
+- Hydra hosts can read the latest frame number, CPU completion wait and
+  available GPU execution time through `GetRenderStats()` (#228).
+
 ## [0.18.4] - 2026-12-26
 
 ### Added

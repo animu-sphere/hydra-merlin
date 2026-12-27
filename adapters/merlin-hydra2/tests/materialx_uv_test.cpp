@@ -53,12 +53,14 @@ public:
   merlin::render::RenderResult Resolve(merlin::render::CompletionToken,
       std::chrono::nanoseconds) override {
     merlin::render::RenderResult result;
+    result.timings = timings;
     result.telemetry.cpu_readback_aov_count = 1;
     result.telemetry.readback_bytes = 1024;
     return result;
   }
 
   std::shared_ptr<const merlin::extraction::FrameSnapshot> snapshot;
+  merlin::render::FrameTimings timings;
 
 private:
   merlin::render::RendererCapabilities capabilities_;
@@ -79,6 +81,11 @@ public:
 void VerifyStandardSurface(const char* texture_path) {
   auto backend = std::make_shared<CaptureBackend>();
   HdMerlinRenderDelegate delegate(backend);
+  const HdRenderDelegate& host = delegate;
+  const auto initial = host.GetRenderStats();
+  for (const auto* key : {"timing_frame", "completion_wait_ns", "gpu_execution_ns"}) {
+    Check(initial.find(key) == initial.end(), "timing reported before the first frame");
+  }
   std::unique_ptr<HdRenderIndex> index(HdRenderIndex::New(&delegate, {}));
   Check(index != nullptr, "could not create render index");
   MaterialSource source(index.get());
@@ -389,8 +396,17 @@ void VerifyStandardSurface(const char* texture_path) {
     Check(record != materials.end(), "lost material after switching to Preview Surface");
     return record->parameters.emissive_radiance;
   };
-  auto before = delegate.GetRenderStats();
+  auto before = host.GetRenderStats();
+  backend->timings.completion_wait_ns = 123;
+  backend->timings.gpu_execution_ns = 456;
   const auto orange = preview();
+  auto measured = host.GetRenderStats();
+  Check(measured["timing_frame"].Get<std::uint64_t>() ==
+            before["timing_frame"].Get<std::uint64_t>() + 1 &&
+        measured["completion_wait_ns"].Get<std::uint64_t>() == 123 &&
+        measured["gpu_execution_ns"].Get<std::uint64_t>() == 456,
+      "render stats lost the latest frame timings");
+  backend->timings = {};
   Check(orange.x == 1.0F && orange.y == 0.3F && orange.z == 0.02F,
       "Preview Surface lost scene-linear emission");
   surface.inputConnections[emission] = {{image_path, out}};
@@ -400,8 +416,12 @@ void VerifyStandardSurface(const char* texture_path) {
     return item.code == "hydra.material.emission" && item.source == path.GetString() &&
            item.message.find("emissiveColor") != std::string::npos;
   }), "missing connected emission diagnostic");
-  const HdRenderDelegate& host = delegate;
   auto stats = host.GetRenderStats();
+  Check(stats["timing_frame"].Get<std::uint64_t>() ==
+            measured["timing_frame"].Get<std::uint64_t>() + 1 &&
+        stats["completion_wait_ns"].Get<std::uint64_t>() == 0 &&
+        stats.find("gpu_execution_ns") == stats.end(),
+      "render stats retained stale timings or reported an unmeasured GPU time");
   Check(stats == host.GetRenderStats(), "reading render stats changed counters");
   Check(stats["hgi_transfer_mode"].IsHolding<std::string>() &&
         stats["hgi_fallback_reason"].IsHolding<std::string>(),
