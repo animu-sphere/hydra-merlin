@@ -8,6 +8,14 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+## [0.18.6] - 2026-12-27
+
+### Fixed
+
+- HgiVulkan picking and selection highlighting now prefer host-cached memory
+  when reading depth and ID buffers, avoiding slow CPU reads from upload
+  memory (#231).
+
 ## [0.18.5] - 2026-12-27
 
 ### Added
@@ -1628,7 +1636,8 @@ after its public API and release process are established.
 Granular pre-release progress is retained in the
 [delivery history](docs/reports/delivery-history.md).
 
-[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.5...main
+[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.6...main
+[0.18.6]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.5...v0.18.6
 [0.18.5]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.4...v0.18.5
 [0.18.4]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.3...v0.18.4
 [0.18.3]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.2...v0.18.3
