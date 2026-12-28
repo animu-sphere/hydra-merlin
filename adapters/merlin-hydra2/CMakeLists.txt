@@ -71,6 +71,18 @@ if(MERLIN_ENABLE_HGI_VULKAN_BRIDGE)
     MERLIN_HYDRA2_ENABLE_HGI_VULKAN_BRIDGE=1
   )
   if(TARGET hgiVulkan)
+    set(_normal_shader "${CMAKE_CURRENT_BINARY_DIR}/decode_normal.spv.h")
+    add_custom_command(
+      OUTPUT "${_normal_shader}"
+      COMMAND "${MERLIN_SLANGC_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/decode_normal.slang"
+              -entry main -stage compute -target spirv -profile spirv_1_5
+              -source-embed-style u32 -source-embed-name normalShader
+              -o "${CMAKE_CURRENT_BINARY_DIR}/decode_normal.spv"
+      DEPENDS src/decode_normal.slang
+      VERBATIM
+    )
+    target_sources(merlin-hydra2-runtime PRIVATE "${_normal_shader}")
+    target_include_directories(merlin-hydra2-runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(merlin-hydra2-runtime PRIVATE hgiVulkan)
     target_compile_definitions(merlin-hydra2-runtime PRIVATE
       MERLIN_HYDRA2_HAVE_HGI_VULKAN_NATIVE=1

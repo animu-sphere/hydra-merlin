@@ -8,6 +8,14 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+## [0.18.8] - 2026-12-28
+
+### Fixed
+
+- HgiVulkan now converts the Hydra `normal` AOV on the GPU, avoiding a CPU
+  readback and upload on every displayed frame. CPU decoding remains available
+  when GPU copy is unavailable (#235).
+
 ## [0.18.7] - 2026-12-28
 
 ### Added
@@ -1644,7 +1652,8 @@ after its public API and release process are established.
 Granular pre-release progress is retained in the
 [delivery history](docs/reports/delivery-history.md).
 
-[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.7...main
+[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.8...main
+[0.18.8]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.7...v0.18.8
 [0.18.7]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.6...v0.18.7
 [0.18.6]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.5...v0.18.6
 [0.18.5]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.4...v0.18.5
