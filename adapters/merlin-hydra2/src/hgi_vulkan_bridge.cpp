@@ -18,6 +18,7 @@
 #include <pxr/imaging/hgiVulkan/texture.h>
 
 #include <merlin/vulkan/backend.hpp>
+#include "decode_normal.spv.h"
 #endif
 
 #include <algorithm>
@@ -246,6 +247,8 @@ HgiFormat HdMerlinHgiFormatForRenderBuffer(HdFormat format) noexcept {
   switch (format) {
   case HdFormatUNorm8Vec4:
     return HgiFormatUNorm8Vec4;
+  case HdFormatFloat32Vec4:
+    return HgiFormatFloat32Vec4;
   case HdFormatFloat32:
     return HgiFormatFloat32;
   case HdFormatInt32:
@@ -254,6 +257,140 @@ HgiFormat HdMerlinHgiFormatForRenderBuffer(HdFormat format) noexcept {
     return HgiFormatInvalid;
   }
 }
+
+#if defined(MERLIN_HYDRA2_HAVE_HGI_VULKAN_NATIVE)
+// Cache device objects across frames. Each pending copy owns its bindings
+// and source view until Hgi retires the command buffer.
+struct HdMerlinHgiVulkanBridge::NormalPipeline {
+  VkDevice device{};
+  VkDescriptorSetLayout bindings{};
+  VkPipelineLayout layout{};
+  VkPipeline pipeline{};
+
+  ~NormalPipeline() {
+    vkDestroyPipeline(device, pipeline, nullptr);
+    vkDestroyPipelineLayout(device, layout, nullptr);
+    vkDestroyDescriptorSetLayout(device, bindings, nullptr);
+  }
+
+  bool Create(VkDevice owner) {
+    device = owner;
+    const VkDescriptorSetLayoutBinding entries[] = {
+        {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+    VkDescriptorSetLayoutCreateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    set.bindingCount = 2;
+    set.pBindings = entries;
+    VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    info.setLayoutCount = 1;
+    info.pSetLayouts = &bindings;
+    VkShaderModuleCreateInfo shader{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    shader.codeSize = normalShader_sizeInBytes;
+    shader.pCode = normalShader;
+    VkShaderModule module{};
+    if (vkCreateDescriptorSetLayout(device, &set, nullptr, &bindings) != VK_SUCCESS ||
+        vkCreatePipelineLayout(device, &info, nullptr, &layout) != VK_SUCCESS ||
+        vkCreateShaderModule(device, &shader, nullptr, &module) != VK_SUCCESS) {
+      return false;
+    }
+    VkComputePipelineCreateInfo compute{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    compute.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    compute.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    compute.stage.module = module;
+    compute.stage.pName = "main";
+    compute.layout = layout;
+    const auto result = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1,
+        &compute, nullptr, &pipeline);
+    vkDestroyShaderModule(device, module, nullptr);
+    return result == VK_SUCCESS;
+  }
+
+  struct Dispatch {
+    std::shared_ptr<NormalPipeline> owner;
+    VkImageView view{};
+    VkDescriptorPool pool{};
+    VkDescriptorSet set{};
+
+    ~Dispatch() {
+      vkDestroyDescriptorPool(owner->device, pool, nullptr);
+      vkDestroyImageView(owner->device, view, nullptr);
+    }
+
+    bool Prepare(VkImage image, VkImageView target) {
+      const auto vk_device = owner->device;
+      VkImageViewCreateInfo source{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+      source.image = image;
+      source.viewType = VK_IMAGE_VIEW_TYPE_2D;
+      source.format = VK_FORMAT_R8G8B8A8_UNORM;
+      source.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+      const VkDescriptorPoolSize sizes[] = {
+          {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}};
+      VkDescriptorPoolCreateInfo desc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+      desc.maxSets = 1;
+      desc.poolSizeCount = 2;
+      desc.pPoolSizes = sizes;
+      if (vkCreateImageView(vk_device, &source, nullptr, &view) != VK_SUCCESS ||
+          vkCreateDescriptorPool(vk_device, &desc, nullptr, &pool) != VK_SUCCESS) {
+        return false;
+      }
+      VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+      alloc.descriptorPool = pool;
+      alloc.descriptorSetCount = 1;
+      alloc.pSetLayouts = &owner->bindings;
+      if (vkAllocateDescriptorSets(vk_device, &alloc, &set) != VK_SUCCESS) {
+        return false;
+      }
+      const VkDescriptorImageInfo images[] = {
+          {VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+          {VK_NULL_HANDLE, target, VK_IMAGE_LAYOUT_GENERAL}};
+      VkWriteDescriptorSet writes[2]{};
+      for (unsigned i = 0; i < 2; ++i) {
+        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[i].dstSet = set;
+        writes[i].dstBinding = i;
+        writes[i].descriptorCount = 1;
+        writes[i].descriptorType = sizes[i].type;
+        writes[i].pImageInfo = &images[i];
+      }
+      vkUpdateDescriptorSets(vk_device, 2, writes, 0, nullptr);
+      return true;
+    }
+
+    void Record(VkCommandBuffer cmd, VkImage image, VkImage target,
+        std::uint32_t width, std::uint32_t height) const {
+      VkImageMemoryBarrier barriers[2]{};
+      for (auto& barrier : barriers) {
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+      }
+      barriers[0].image = image;
+      barriers[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+      barriers[0].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+      barriers[0].srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+      barriers[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+      barriers[1].image = target;
+      barriers[1].oldLayout = barriers[1].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+      barriers[1].srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+      barriers[1].dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+      vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 2, barriers);
+      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, owner->pipeline);
+      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, owner->layout,
+          0, 1, &set, 0, nullptr);
+      vkCmdDispatch(cmd, (width + 7) / 8, (height + 7) / 8, 1);
+      // Restore the export contract before releasing the frame lease.
+      std::swap(barriers[0].oldLayout, barriers[0].newLayout);
+      for (auto& barrier : barriers) {
+        std::swap(barrier.srcAccessMask, barrier.dstAccessMask);
+      }
+      vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+          VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, barriers);
+    }
+  };
+};
+#endif
 
 struct HdMerlinHgiVulkanBridge::Readback {
 #if defined(MERLIN_HYDRA2_HAVE_HGI_VULKAN_NATIVE)
@@ -392,6 +529,9 @@ void HdMerlinHgiVulkanBridge::SetDrivers(const HdDriverVector& drivers) {
     SetOperationalFallbackLocked(
         HdMerlinHgiVulkanFallbackReason::DriverSwapRejected);
     return;
+  }
+  if (hgi_ != discovered) {
+    normal_pipeline_.reset();
   }
   hgi_ = discovered;
   const bool has_driver = hgi_ != nullptr;
@@ -649,8 +789,10 @@ bool HdMerlinHgiVulkanBridge::Download(
       return false;
     }
     const auto& desc = texture->GetDescriptor();
-    if ((desc.format != HgiFormatFloat32 && desc.format != HgiFormatInt32) ||
-        byte_size != static_cast<std::size_t>(desc.dimensions[0]) * desc.dimensions[1] * 4U) {
+    const bool normal = desc.format == HgiFormatFloat32Vec4;
+    if ((!normal && desc.format != HgiFormatFloat32 && desc.format != HgiFormatInt32) ||
+        byte_size != static_cast<std::size_t>(desc.dimensions[0]) * desc.dimensions[1] *
+                         (normal ? 16U : 4U)) {
       return false;
     }
     // Serialize reuse through the fence and memcpy. Completion handlers
@@ -748,7 +890,9 @@ bool HdMerlinHgiVulkanBridge::Copy(
                    source.product.aov == merlin::Aov::InstanceId;
   const auto format = depth ? VK_FORMAT_D32_SFLOAT
                            : ids ? VK_FORMAT_R32_UINT : VK_FORMAT_R8G8B8A8_UNORM;
-  const auto hgi_format = depth ? HgiFormatFloat32
+  const bool normal = source.product.aov == merlin::Aov::Color && destination_descriptor &&
+                      destination_descriptor->format == HgiFormatFloat32Vec4;
+  const auto hgi_format = normal ? HgiFormatFloat32Vec4 : depth ? HgiFormatFloat32
                                : ids ? HgiFormatInt32 : HgiFormatUNorm8Vec4;
   const auto aspect = depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
   const auto usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
@@ -789,6 +933,9 @@ bool HdMerlinHgiVulkanBridge::Copy(
       source.renderer_completion == lease->completion_value() &&
       source.sample_count == 1 &&
       destination_descriptor->format == hgi_format &&
+      (!normal || ((source.native_usage_mask & VK_IMAGE_USAGE_SAMPLED_BIT) &&
+          (destination_descriptor->usage & HgiTextureUsageBitsShaderWrite) &&
+          destination->GetImageLayout() == VK_IMAGE_LAYOUT_GENERAL)) &&
       ((destination_descriptor->usage & HgiTextureUsageBitsDepthTarget) != 0) == depth &&
       destination_descriptor->sampleCount == HgiSampleCount1;
   if (!valid_source) {
@@ -799,6 +946,25 @@ bool HdMerlinHgiVulkanBridge::Copy(
 
   const auto encode_start = Clock::now();
   try {
+    std::shared_ptr<NormalPipeline::Dispatch> dispatch;
+    if (normal) {
+      if (!normal_pipeline_) {
+        auto pipeline = std::make_shared<NormalPipeline>();
+        if (!pipeline->Create(device->GetVulkanDevice())) {
+          release_lease();
+          set_fallback(HdMerlinHgiVulkanFallbackReason::GpuCopyFailed);
+          return false;
+        }
+        normal_pipeline_ = std::move(pipeline);
+      }
+      dispatch = std::make_shared<NormalPipeline::Dispatch>();
+      dispatch->owner = normal_pipeline_;
+      if (!dispatch->Prepare(DecodeHandle<VkImage>(source.image), destination->GetImageView())) {
+        release_lease();
+        set_fallback(HdMerlinHgiVulkanFallbackReason::GpuCopyFailed);
+        return false;
+      }
+    }
     HgiBlitCmdsUniquePtr commands = hgi->CreateBlitCmds();
     auto* vulkan_commands = commands == nullptr
                                 ? nullptr
@@ -818,38 +984,44 @@ bool HdMerlinHgiVulkanBridge::Copy(
       return false;
     }
 
-    const VkImageLayout destination_layout = destination->GetImageLayout();
-    const VkAccessFlags destination_access =
-        HgiVulkanTexture::GetDefaultAccessFlags(destination_descriptor->usage);
-    destination->LayoutBarrier(
-        command_buffer, destination_layout,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, destination_access,
-        VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT);
+    if (dispatch) {
+      dispatch->Record(command_buffer->GetVulkanCommandBuffer(), DecodeHandle<VkImage>(source.image),
+          destination->GetImage(), source.product.width, source.product.height);
+    } else {
+      const VkImageLayout destination_layout = destination->GetImageLayout();
+      const VkAccessFlags destination_access =
+          HgiVulkanTexture::GetDefaultAccessFlags(destination_descriptor->usage);
+      destination->LayoutBarrier(
+          command_buffer, destination_layout,
+          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, destination_access,
+          VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
+          VK_PIPELINE_STAGE_TRANSFER_BIT);
 
-    VkImageCopy region{};
-    region.srcSubresource.aspectMask = aspect;
-    region.srcSubresource.layerCount = 1;
-    region.dstSubresource.aspectMask = aspect;
-    region.dstSubresource.layerCount = 1;
-    region.extent = {source.product.width, source.product.height, 1};
-    vkCmdCopyImage(command_buffer->GetVulkanCommandBuffer(),
-        DecodeHandle<VkImage>(source.image),
-        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        destination->GetImage(),
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+      VkImageCopy region{};
+      region.srcSubresource.aspectMask = aspect;
+      region.srcSubresource.layerCount = 1;
+      region.dstSubresource.aspectMask = aspect;
+      region.dstSubresource.layerCount = 1;
+      region.extent = {source.product.width, source.product.height, 1};
+      vkCmdCopyImage(command_buffer->GetVulkanCommandBuffer(),
+          DecodeHandle<VkImage>(source.image),
+          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+          destination->GetImage(),
+          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
-    destination->LayoutBarrier(
-        command_buffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        destination_layout, VK_ACCESS_TRANSFER_WRITE_BIT,
-        destination_access, VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT);
+      destination->LayoutBarrier(
+          command_buffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+          destination_layout, VK_ACCESS_TRANSFER_WRITE_BIT,
+          destination_access, VK_PIPELINE_STAGE_TRANSFER_BIT,
+          VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT);
+    }
     commands->PopDebugGroup();
 
     const auto weak_bridge = weak_from_this();
     command_buffer->AddCompletedHandler(
         [backend = std::move(backend), lease, weak_bridge,
-            copy_serial]() mutable noexcept {
+            dispatch, copy_serial]() mutable noexcept {
+          dispatch.reset();
           if (auto* completed_exporter =
                   dynamic_cast<merlin::vulkan::AovImageExporter*>(
                       backend.get());
@@ -887,7 +1059,7 @@ bool HdMerlinHgiVulkanBridge::Copy(
           : 0;
   telemetry_.gpu_copy_bytes +=
       static_cast<std::uint64_t>(source.product.width) *
-      source.product.height * 4U;
+      source.product.height * (normal ? 16U : 4U);
   telemetry_.gpu_copy_encode_ns += ElapsedNanoseconds(encode_start);
   submission_serial = copy_serial;
   return true;

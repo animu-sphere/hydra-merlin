@@ -3619,6 +3619,28 @@ public:
             ? gpu_color_candidates.front()
             : nullptr;
 
+    HdMerlinRenderBuffer* gpu_normal_buffer{};
+    if (normal_aov) {
+      std::size_t consumers{};
+      for (const auto& binding : bindings) {
+        if (binding.aovName != HdAovTokens->normal) {
+          continue;
+        }
+        ++consumers;
+        auto* base = binding.renderBuffer;
+        if (!base && !binding.renderBufferId.IsEmpty()) {
+          base = dynamic_cast<HdRenderBuffer*>(render_index->GetBprim(
+              HdPrimTypeTokens->renderBuffer, binding.renderBufferId));
+        }
+        auto* buffer = dynamic_cast<HdMerlinRenderBuffer*>(base);
+        if (buffer && buffer->CanGpuCopyAov(merlin::Aov::Normal)) {
+          gpu_normal_buffer = buffer;
+        }
+      }
+      if (consumers != 1) {
+        gpu_normal_buffer = nullptr;
+      }
+    }
     const bool regression_coverage = RegressionCoverageRequested();
     std::array<HdMerlinRenderBuffer*,
         static_cast<std::size_t>(merlin::Aov::MotionVector) + 1>
@@ -3705,11 +3727,32 @@ public:
       readback_bytes_ += frame.telemetry.readback_bytes;
       return frame;
     };
+    std::vector<HdMerlinRenderBuffer*> gpu_copied_buffers;
+    const auto copy_product = [&](auto token, merlin::Aov aov, HdMerlinRenderBuffer* buffer) {
+#if defined(MERLIN_HYDRA2_ENABLE_VULKAN) || defined(MERLIN_HYDRA2_ENABLE_METAL)
+#ifdef MERLIN_HYDRA2_ENABLE_VULKAN
+      using Exporter = merlin::vulkan::AovImageExporter;
+#else
+      using Exporter = merlin::metal::AovImageExporter;
+#endif
+      if (auto* exporter = dynamic_cast<Exporter*>(renderer_.get())) {
+        try {
+          if (buffer->CopyAov(exporter->AcquireAovImage(token, aov), renderer_)) {
+            gpu_copied_buffers.push_back(buffer);
+            return true;
+          }
+        } catch (const merlin::render::RendererError&) {
+          // The caller resubmits this pass with CPU readback.
+        }
+      }
+#endif
+      return false;
+    };
     // Forward encodes the final world-space shading normal in its diagnostic
     // color output. Share that pass with depth/IDs when color is unbound.
     std::optional<merlin::render::ImageRgba8> separate_normal;
     if (normal_aov) {
-      const auto configure_normals = [](merlin::render::RenderRequest& pass) {
+      const auto configure_normals = [gpu_normal_buffer](merlin::render::RenderRequest& pass) {
         pass.debug_view = merlin::render::DebugView::Normal;
         pass.clear_color = {};
         // Splats and display overlays have no surface normal. Keep their
@@ -3730,7 +3773,7 @@ public:
         if (pass.forward_lighting.dome) {
           pass.forward_lighting.dome->camera_visible = false;
         }
-        pass.products.push_back({merlin::Aov::Color, true});
+        pass.products.push_back({merlin::Aov::Color, gpu_normal_buffer == nullptr});
       };
       if (color_aov || presentation ||
           (!request.products.empty() &&
@@ -3739,13 +3782,21 @@ public:
         normals.presentation = {};
         normals.products.clear();
         configure_normals(normals);
-        separate_normal = resolve(renderer_->Submit(normals)).color;
+        auto normal_token = renderer_->Submit(normals);
+        const bool retry = gpu_normal_buffer &&
+            !copy_product(normal_token, merlin::Aov::Color, gpu_normal_buffer);
+        separate_normal = resolve(normal_token).color;
+        if (retry) {
+          normals.products.front().cpu_readback = true;
+          separate_normal = resolve(renderer_->Submit(normals)).color;
+        }
       } else {
         configure_normals(request);
+        gpu_aov_buffers[static_cast<std::size_t>(merlin::Aov::Color)] = gpu_normal_buffer;
       }
     }
+    const auto previous_copies = gpu_copied_buffers.size();
     auto token = renderer_->Submit(request);
-    std::vector<HdMerlinRenderBuffer*> gpu_copied_buffers;
     bool gpu_copy_failed{};
 #if defined(MERLIN_HYDRA2_ENABLE_VULKAN) || defined(MERLIN_HYDRA2_ENABLE_METAL)
     for (std::size_t i = 0; i < gpu_aov_buffers.size(); ++i) {
@@ -3753,23 +3804,7 @@ public:
       if (buffer == nullptr) {
         continue;
       }
-      bool copied{};
-#ifdef MERLIN_HYDRA2_ENABLE_VULKAN
-      using Exporter = merlin::vulkan::AovImageExporter;
-#else
-      using Exporter = merlin::metal::AovImageExporter;
-#endif
-      if (auto* exporter = dynamic_cast<Exporter*>(renderer_.get())) {
-        try {
-          copied = buffer->CopyAov(
-              exporter->AcquireAovImage(token, static_cast<merlin::Aov>(i)), renderer_);
-        } catch (const merlin::render::RendererError&) {
-          copied = false;
-        }
-      }
-      if (copied) {
-        gpu_copied_buffers.push_back(buffer);
-      } else {
+      if (!copy_product(token, static_cast<merlin::Aov>(i), buffer)) {
         gpu_copy_failed = true;
       }
     }
@@ -3780,7 +3815,7 @@ public:
         product.cpu_readback = true;
       }
       result = resolve(renderer_->Submit(request));
-      gpu_copied_buffers.clear();
+      gpu_copied_buffers.resize(previous_copies);
     }
     latest_viewport_frame_.timings = result.timings;
     latest_viewport_frame_.telemetry = result.telemetry;
@@ -6620,7 +6655,9 @@ bool HdMerlinRenderBuffer::Allocate(const GfVec3i& dimensions, HdFormat format,
       || (hgi_metal_bridge_ && hgi_metal_bridge_->status().gpu_copy)
 #endif
       ;
+  const bool normal_target = format == HdFormatFloat32Vec4;
   if (!reusable_target && pixels != 0 &&
+      (!normal_target || (hgi_vulkan_bridge_ && hgi_vulkan_bridge_->status().gpu_copy)) &&
       (format == HdFormatUNorm8Vec4 || native_aov_target) &&
       hgi_format != HgiFormatInvalid && dimensions[2] == 1) {
     HgiTextureDesc descriptor;
@@ -6631,6 +6668,9 @@ bool HdMerlinRenderBuffer::Allocate(const GfVec3i& dimensions, HdFormat format,
       descriptor.usage |= HgiTextureUsageBitsColorTarget;
     } else if (format == HdFormatFloat32) {
       descriptor.usage |= HgiTextureUsageBitsDepthTarget;
+    }
+    if (normal_target) {
+      descriptor.usage |= HgiTextureUsageBitsShaderWrite;
     }
     descriptor.format = hgi_format;
     descriptor.type = HgiTextureType2D;
@@ -6774,6 +6814,9 @@ bool HdMerlinRenderBuffer::WriteNormal(const merlin::render::ImageRgba8& image) 
     }
     std::memcpy(data_.data() + i * sizeof(float), normal.data(), 4 * sizeof(float));
   }
+  gpu_only_ = false;
+  gpu_copy_ready_ = false;
+  UploadHgiTargetLocked();
   return true;
 }
 
@@ -6819,6 +6862,10 @@ bool HdMerlinRenderBuffer::CanGpuCopyColor() const {
 
 bool HdMerlinRenderBuffer::CanGpuCopyAov(merlin::Aov aov) const {
   std::scoped_lock lock(mutex_);
+  if (aov == merlin::Aov::Normal) {
+    return format_ == HdFormatFloat32Vec4 && !multi_sampled_ && map_count_ == 0 &&
+           hgi_vulkan_target_ && hgi_vulkan_bridge_ && hgi_vulkan_bridge_->status().gpu_copy;
+  }
   const auto expected_format = aov == merlin::Aov::Color   ? HdFormatUNorm8Vec4
                                : aov == merlin::Aov::Depth ? HdFormatFloat32
                                                            : HdFormatInt32;

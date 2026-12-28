@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -164,6 +165,37 @@ int main(int argc, char** argv) try {
     hgi->EndFrame();
   }
   Check(color.IsConverged(), "still color failed to converge");
+  HdMerlinRenderBuffer normal(SdfPath("/normal"), bridge);
+  HdMerlinRenderBuffer cpu(SdfPath("/reference"));
+  still.width = 65;
+  still.height = 33;
+  still.clear_color = {};
+  still.debug_view = merlin::render::DebugView::Normal;
+  Check(normal.Allocate(GfVec3i(65, 33, 1), HdFormatFloat32Vec4, false) &&
+            cpu.Allocate(GfVec3i(65, 33, 1), HdFormatFloat32Vec4, false) &&
+            normal.CanGpuCopyAov(merlin::Aov::Normal), "normal target unavailable");
+  const auto before = bridge->telemetry();
+  const auto token = backend->Submit(still);
+  Check(normal.CopyAov(exporter->AcquireAovImage(token, merlin::Aov::Color), backend),
+      "normal GPU conversion failed");
+  Check(backend->Resolve(token).telemetry.cpu_readback_aov_count == 0 &&
+            bridge->telemetry().gpu_copy_count == before.gpu_copy_count + 1 &&
+            bridge->telemetry().cpu_download_count == before.cpu_download_count,
+      "normal display did not stay on GPU");
+  still.products.front().cpu_readback = true;
+  const auto encoded = backend->Resolve(backend->Submit(still)).color;
+  Check(cpu.WriteNormal(encoded), "reference decode failed");
+  const auto* expected = static_cast<const float*>(cpu.Map());
+  const auto* actual = static_cast<const float*>(normal.Map());
+  Check(actual && expected && actual[3] == 0 && actual[(16 * 65 + 24) * 4 + 3] == 1,
+      "normal coverage incorrect");
+  for (std::size_t i = 0; i < encoded.pixels.size(); ++i) {
+    Check(std::abs(actual[i] - expected[i]) < 1e-5F, "normal differs from CPU fallback");
+  }
+  cpu.Unmap();
+  normal.Unmap();
+  Check(normal.WriteNormal(encoded), "normal CPU recovery failed");
+
   const auto first = render(64, 32, true);
   color.SetConverged(true);
   Check(!color.IsConverged(), "new target inherited convergence");

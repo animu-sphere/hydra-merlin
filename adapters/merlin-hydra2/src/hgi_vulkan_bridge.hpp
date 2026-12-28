@@ -235,6 +235,8 @@ private:
       HdMerlinHgiVulkanFallbackReason reason) noexcept;
 
   const bool enabled_;
+  struct NormalPipeline;
+  std::shared_ptr<NormalPipeline> normal_pipeline_;
   struct Readback;
   std::mutex readback_mutex_;
   std::unique_ptr<Readback> readback_;
