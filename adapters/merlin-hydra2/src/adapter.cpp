@@ -3281,10 +3281,12 @@ public:
     std::uint32_t width{};
     std::uint32_t height{};
     bool color_aov{};
+    bool normal_aov{};
     bool depth_aov{};
     merlin::Vec4 clear_color = merlin::kDefaultClearColor;
     for (const auto& binding : bindings) {
       color_aov = color_aov || binding.aovName == HdAovTokens->color;
+      normal_aov = normal_aov || binding.aovName == HdAovTokens->normal;
       if (binding.aovName == HdAovTokens->color) {
         (void)ReadColor(binding.clearValue, clear_color);
       }
@@ -3697,6 +3699,51 @@ public:
     if (regression_coverage) {
       request_product(merlin::Aov::Depth);
     }
+    const auto resolve = [&](auto submission) {
+      auto frame = renderer_->Resolve(submission);
+      readback_count_ += frame.telemetry.cpu_readback_aov_count;
+      readback_bytes_ += frame.telemetry.readback_bytes;
+      return frame;
+    };
+    // Forward encodes the final world-space shading normal in its diagnostic
+    // color output. Share that pass with depth/IDs when color is unbound.
+    std::optional<merlin::render::ImageRgba8> separate_normal;
+    if (normal_aov) {
+      const auto configure_normals = [](merlin::render::RenderRequest& pass) {
+        pass.debug_view = merlin::render::DebugView::Normal;
+        pass.clear_color = {};
+        // Splats and display overlays have no surface normal. Keep their
+        // colors out of the encoded vectors and preserve the original scene
+        // identity for the host's color, depth and picking pass.
+        if (!pass.snapshot->gaussians.empty()) {
+          auto meshes = std::make_shared<merlin::extraction::FrameSnapshot>(*pass.snapshot);
+          meshes->source_id = 0;
+          meshes->delta.reset();
+          meshes->gaussians = {};
+          pass.snapshot = std::move(meshes);
+          pass.gaussian_prim_ids.clear();
+          pass.gpu_driven_gaussian = {};
+        }
+        if (!pass.mesh_display.draws.empty()) {
+          pass.mesh_display = {};
+        }
+        if (pass.forward_lighting.dome) {
+          pass.forward_lighting.dome->camera_visible = false;
+        }
+        pass.products.push_back({merlin::Aov::Color, true});
+      };
+      if (color_aov || presentation ||
+          (!request.products.empty() &&
+              (!snapshot->gaussians.empty() || !display.draws.empty()))) {
+        auto normals = request;
+        normals.presentation = {};
+        normals.products.clear();
+        configure_normals(normals);
+        separate_normal = resolve(renderer_->Submit(normals)).color;
+      } else {
+        configure_normals(request);
+      }
+    }
     auto token = renderer_->Submit(request);
     std::vector<HdMerlinRenderBuffer*> gpu_copied_buffers;
     bool gpu_copy_failed{};
@@ -3727,12 +3774,6 @@ public:
       }
     }
 #endif
-    const auto resolve = [&](auto submission) {
-      auto frame = renderer_->Resolve(submission);
-      readback_count_ += frame.telemetry.cpu_readback_aov_count;
-      readback_bytes_ += frame.telemetry.readback_bytes;
-      return frame;
-    };
     auto result = resolve(token);
     if (gpu_copy_failed) {
       for (auto& product : request.products) {
@@ -3816,6 +3857,8 @@ public:
       } else if (binding.aovName == HdAovTokens->color) {
         written = buffer->WriteColor(result.color.pixels,
             result.color.product.width, result.color.product.height);
+      } else if (binding.aovName == HdAovTokens->normal) {
+        written = buffer->WriteNormal(separate_normal ? *separate_normal : result.color);
       } else if (HdAovHasDepthSemantic(binding.aovName)) {
         written = buffer->WriteDepth(result.depth.pixels,
             result.depth.product.width,
@@ -6525,7 +6568,7 @@ bool HdMerlinRenderBuffer::Allocate(const GfVec3i& dimensions, HdFormat format,
   if (map_count_ != 0 || dimensions[0] < 0 || dimensions[1] < 0 ||
       dimensions[2] < 0 || multi_sampled ||
       (format != HdFormatUNorm8Vec4 && format != HdFormatFloat32 &&
-          format != HdFormatInt32)) {
+          format != HdFormatInt32 && format != HdFormatFloat32Vec4)) {
     return false;
   }
   const auto pixel_size = HdDataSizeOfFormat(format);
@@ -6707,6 +6750,30 @@ bool HdMerlinRenderBuffer::WriteColor(
   gpu_only_ = false;
   gpu_copy_ready_ = false;
   UploadHgiTargetLocked();
+  return true;
+}
+
+bool HdMerlinRenderBuffer::WriteNormal(const merlin::render::ImageRgba8& image) {
+  std::scoped_lock lock(mutex_);
+  if (map_count_ != 0 || format_ != HdFormatFloat32Vec4 ||
+      dimensions_ != GfVec3i(static_cast<int>(image.product.width),
+                         static_cast<int>(image.product.height), 1) ||
+      image.pixels.size() != data_.size() / sizeof(float)) {
+    return false;
+  }
+  // Hdx visualizes signed XYZ. Undo the diagnostic UNorm encoding and
+  // normalize after quantization. Transparent black is the empty pixel.
+  for (std::size_t i = 0; i < image.pixels.size(); i += 4) {
+    const auto* rgba = image.pixels.data() + i;
+    GfVec4f normal(0.0F);
+    if (rgba[3] != 0) {
+      GfVec3f direction(rgba[0], rgba[1], rgba[2]);
+      direction -= GfVec3f(127.5F);
+      direction.Normalize();
+      normal = GfVec4f(direction[0], direction[1], direction[2], 1.0F);
+    }
+    std::memcpy(data_.data() + i * sizeof(float), normal.data(), 4 * sizeof(float));
+  }
   return true;
 }
 
@@ -7451,6 +7518,9 @@ HdAovDescriptor HdMerlinRenderDelegate::GetDefaultAovDescriptor(
     const TfToken& name) const {
   if (name == HdAovTokens->color) {
     return {HdFormatUNorm8Vec4, false, VtValue(GfVec4f(0.0F))};
+  }
+  if (name == HdAovTokens->normal) {
+    return {HdFormatFloat32Vec4, false, VtValue(GfVec4f(0.0F))};
   }
   if (name == HdAovTokens->depth) {
     return {HdFormatFloat32, false, VtValue(1.0F)};

@@ -1,6 +1,7 @@
 #include "adapter.hpp"
 
 #include <pxr/pxr.h>
+#include <pxr/imaging/hd/tokens.h>
 
 #include <cstdint>
 #include <iostream>
@@ -69,6 +70,29 @@ int main() {
           "color resize failed")) {
     return 1;
   }
+
+  HdMerlinRenderDelegate delegate;
+  const auto descriptor = delegate.GetDefaultAovDescriptor(HdAovTokens->normal);
+  HdMerlinRenderBuffer normals(SdfPath("/normal"));
+  merlin::render::ImageRgba8 encoded;
+  encoded.product.width = 2;
+  encoded.product.height = 1;
+  encoded.pixels = {0, 128, 127, 255, 0, 0, 0, 0};
+  if (!Check(descriptor.format == HdFormatFloat32Vec4 &&
+                 normals.Allocate(GfVec3i(2, 1, 1), descriptor.format,
+                     descriptor.multiSampled), "normal descriptor failed") ||
+      !Check(normals.WriteNormal(encoded), "normal write failed")) {
+    return 1;
+  }
+  const auto* n = static_cast<const float*>(normals.Map());
+  if (!Check(n && n[0] < -0.999F && n[1] > 0 && n[1] < 0.004F &&
+                 n[2] < 0 && n[2] > -0.004F && n[3] == 1 &&
+                 n[4] == 0 && n[5] == 0 && n[6] == 0 && n[7] == 0,
+          "signed normal or empty background is incorrect") ||
+      !Check(!normals.WriteNormal(encoded), "mapped normal was overwritten")) {
+    return 1;
+  }
+  normals.Unmap();
 
   HdMerlinRenderBuffer depth(SdfPath("/depth"));
   if (!Check(depth.Allocate(GfVec3i(2, 1, 1), HdFormatFloat32, false),
