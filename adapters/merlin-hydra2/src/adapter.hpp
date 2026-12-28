@@ -103,6 +103,7 @@ public:
 
   bool WriteColor(const std::vector<std::uint8_t>& rgba8,
       std::uint32_t width, std::uint32_t height);
+  bool WriteNormal(const merlin::render::ImageRgba8& image);
   bool WriteDepth(const std::vector<float>& depth, std::uint32_t width,
       std::uint32_t height);
   bool WriteId(const std::vector<std::uint32_t>& ids, std::uint32_t width,
