@@ -29,7 +29,7 @@ def check_gaussian_settings(stage_view):
     # The mode and raster names are aliases for the listed Gaussian flags.
     gaussian_flags = (
         GAUSSIAN_ENABLED_SETTING, GAUSSIAN_TILED_SETTING, GAUSSIAN_ADAPTIVE_SETTING,
-        GAUSSIAN_HIGH_RESOLUTION_SETTING,
+        GAUSSIAN_HIGH_RESOLUTION_SETTING, "merlin:gaussianSrgbRadiance",
     )
     assert set(settings) == {
         *gaussian_flags,

@@ -52,6 +52,7 @@ macro(merlin_add_vulkan_shaders)
       "${MERLIN_SHADER_OUTPUT_DIR}/gaussian-tile-verify.comp.spv")
   set(MERLIN_GAUSSIAN_TILE_RASTER_SELECT_COMPUTE_SPV
       "${MERLIN_SHADER_OUTPUT_DIR}/gaussian-tile-raster-select.comp.spv")
+  set(MERLIN_GAUSSIAN_COMPOSITE_SPV "${MERLIN_SHADER_OUTPUT_DIR}/gaussian-composite.comp.spv")
   set(MERLIN_GAUSSIAN_TILE_RASTER_COMPUTE_SPV
       "${MERLIN_SHADER_OUTPUT_DIR}/gaussian-tile-raster.comp.spv")
   set(MERLIN_GAUSSIAN_VERTEX_SPV
@@ -255,6 +256,10 @@ macro(merlin_add_vulkan_shaders)
     gaussian-tile-raster.slang gaussian_tile_raster compute spirv
     "${_merlin_slang_spirv_profile}" spirv_1_5 gaussian-tile-raster
     "front_to_back_tile_composite+early_termination+storage_image_aovs")
+  _merlin_compile_shader("${MERLIN_GAUSSIAN_COMPOSITE_SPV}"
+    gaussian-composite.slang gaussian_composite compute spirv
+    "${_merlin_slang_spirv_profile}" spirv_1_5 gaussian-composite
+    "srgb_layer+linear_background")
   _merlin_compile_shader("${MERLIN_GAUSSIAN_VERTEX_SPV}" gaussian.slang
     gaussian_vertex vertex spirv "${_merlin_slang_spirv_profile}"
     spirv_1_5 gaussian-mvp "prepared_stream+procedural_quad")
@@ -319,6 +324,7 @@ macro(merlin_add_vulkan_shaders)
     "${MERLIN_GAUSSIAN_TILE_RANGES_COMPUTE_SPV}.reflection.json"
     "${MERLIN_GAUSSIAN_TILE_VERIFY_COMPUTE_SPV}.reflection.json"
     "${MERLIN_GAUSSIAN_TILE_RASTER_SELECT_COMPUTE_SPV}.reflection.json"
+    "${MERLIN_GAUSSIAN_COMPOSITE_SPV}.reflection.json"
     "${MERLIN_GAUSSIAN_TILE_RASTER_COMPUTE_SPV}.reflection.json"
     "${MERLIN_GAUSSIAN_VERTEX_SPV}.reflection.json"
     "${MERLIN_GAUSSIAN_ID_VERTEX_SPV}.reflection.json"
@@ -367,6 +373,7 @@ macro(merlin_add_vulkan_shaders)
       "${MERLIN_GAUSSIAN_TILE_RANGES_COMPUTE_SPV}"
       "${MERLIN_GAUSSIAN_TILE_VERIFY_COMPUTE_SPV}"
       "${MERLIN_GAUSSIAN_TILE_RASTER_SELECT_COMPUTE_SPV}"
+      "${MERLIN_GAUSSIAN_COMPOSITE_SPV}"
       "${MERLIN_GAUSSIAN_TILE_RASTER_COMPUTE_SPV}"
       "${MERLIN_GAUSSIAN_VERTEX_SPV}" "${MERLIN_GAUSSIAN_FRAGMENT_SPV}"
       "${MERLIN_GAUSSIAN_ID_VERTEX_SPV}"
@@ -416,6 +423,7 @@ macro(merlin_add_vulkan_shaders)
       "${MERLIN_GAUSSIAN_TILE_RANGES_COMPUTE_SPV}"
       "${MERLIN_GAUSSIAN_TILE_VERIFY_COMPUTE_SPV}"
       "${MERLIN_GAUSSIAN_TILE_RASTER_SELECT_COMPUTE_SPV}"
+      "${MERLIN_GAUSSIAN_COMPOSITE_SPV}"
       "${MERLIN_GAUSSIAN_TILE_RASTER_COMPUTE_SPV}"
       "${MERLIN_GAUSSIAN_VERTEX_SPV}"
       "${MERLIN_GAUSSIAN_ID_VERTEX_SPV}"
@@ -452,6 +460,7 @@ macro(merlin_add_vulkan_shaders)
     "${MERLIN_GAUSSIAN_TILE_RANGES_COMPUTE_SPV}"
     "${MERLIN_GAUSSIAN_TILE_VERIFY_COMPUTE_SPV}"
     "${MERLIN_GAUSSIAN_TILE_RASTER_SELECT_COMPUTE_SPV}"
+    "${MERLIN_GAUSSIAN_COMPOSITE_SPV}"
     "${MERLIN_GAUSSIAN_TILE_RASTER_COMPUTE_SPV}"
     "${MERLIN_GAUSSIAN_VERTEX_SPV}"
     "${MERLIN_GAUSSIAN_ID_VERTEX_SPV}"

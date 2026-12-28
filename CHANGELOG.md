@@ -8,6 +8,15 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+## [0.18.9] - 2026-12-28
+
+### Fixed
+
+- Captures trained on sRGB images can now use `merlin:gaussianSrgbRadiance`
+  to decode the blended Gaussian layer before composition with linear meshes.
+  The default preserves linear input. Sorted and tiled paths share this
+  behavior on Vulkan and Metal (#237).
+
 ## [0.18.8] - 2026-12-28
 
 ### Fixed
@@ -1652,7 +1661,8 @@ after its public API and release process are established.
 Granular pre-release progress is retained in the
 [delivery history](docs/reports/delivery-history.md).
 
-[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.8...main
+[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.9...main
+[0.18.9]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.8...v0.18.9
 [0.18.8]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.7...v0.18.8
 [0.18.7]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.6...v0.18.7
 [0.18.6]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.5...v0.18.6

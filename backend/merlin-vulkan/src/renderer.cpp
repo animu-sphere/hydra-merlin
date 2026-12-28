@@ -199,11 +199,20 @@ std::uint64_t Renderer::Impl::Submit(const RenderRequest& request) {
                                     GaussianFloatColorSupported();
   frame_counters_.gaussian_float_color_frame_count =
       gaussian_float_color ? 1U : 0U;
+  const bool srgb_layer = request.gaussian_srgb_radiance && !request.snapshot->gaussians.empty();
+  if (srgb_layer) {
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(physical_device_, kGaussianColorFormat, &properties);
+    constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    if (!gaussian_float_color || (properties.optimalTilingFeatures & required) != required)
+      throw RendererError(RendererErrorCode::Unsupported, "composite sRGB Gaussians",
+          "RGBA32F blending, sampling and storage are required");
+  }
   const bool gaussian_tile_raster_images =
       gaussian_float_color && request.gpu_driven_gaussian_tile_raster != GpuDrivenGaussianTileRasterMode::Disabled &&
       GaussianTileRasterFormatsSupported();
   auto& frame = AcquireFrame(request.width, request.height, request.shaders,
-      cpu_readback_aovs, gaussian_tile_raster_images, gaussian_float_color);
+      cpu_readback_aovs, gaussian_tile_raster_images, gaussian_float_color, srgb_layer);
   frame.scene_revision = request.snapshot->revision;
   frame.rendered_aovs = std::move(rendered_aovs);
   frame.cpu_readback_aovs = std::move(cpu_readback_aovs);
@@ -218,7 +227,7 @@ std::uint64_t Renderer::Impl::Submit(const RenderRequest& request) {
     frame.gaussian_stream_key.reset();
   }
   EnsureTarget(frame.target, request.width, request.height, request.shaders,
-      frame.cpu_readback_aovs, gaussian_tile_raster_images, gaussian_float_color);
+      frame.cpu_readback_aovs, gaussian_tile_raster_images, gaussian_float_color, srgb_layer);
   if (request.present) {
     PreparePresentation(frame, request.width, request.height);
   } else {
@@ -911,7 +920,7 @@ std::vector<Aov> Renderer::Impl::CpuReadbackAovs(const RenderRequest& request) {
 Renderer::Impl::FrameContext& Renderer::Impl::AcquireFrame(std::uint32_t width, std::uint32_t height,
     const ShaderPaths& shaders,
     const std::vector<Aov>& cpu_readback_aovs,
-    bool gaussian_tile_raster_images, bool gaussian_float_color) {
+    bool gaussian_tile_raster_images, bool gaussian_float_color, bool srgb_layer) {
   auto reusable = [&](FrameContext& frame) {
     return !frame.outstanding && frame.exported_aov_mask == 0 &&
            frame.target.width == width &&
@@ -920,7 +929,8 @@ Renderer::Impl::FrameContext& Renderer::Impl::AcquireFrame(std::uint32_t width, 
            frame.target.cpu_readback_aovs == cpu_readback_aovs &&
            frame.target.gaussian_tile_raster_images ==
                gaussian_tile_raster_images &&
-           frame.target.gaussian_float_color == gaussian_float_color;
+           frame.target.gaussian_float_color == gaussian_float_color &&
+           frame.target.srgb_layer == srgb_layer;
   };
   auto found = std::find_if(frames_.begin(), frames_.end(), reusable);
   if (found == frames_.end()) {

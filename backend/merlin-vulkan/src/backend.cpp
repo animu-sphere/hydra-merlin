@@ -217,6 +217,7 @@ public:
     // One host-neutral policy selects the whole GPU Gaussian chain; each
     // stage keeps its own fallback accounting.
     const auto gaussian = request.gpu_driven_gaussian;
+    native.gaussian_srgb_radiance = gaussian.srgb_radiance;
     const auto gaussian_stage = [&](auto disabled, auto prefer,
                                     auto require) {
       switch (gaussian.mode) {

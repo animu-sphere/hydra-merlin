@@ -204,6 +204,8 @@ struct GpuDrivenGaussianSettings {
   bool adaptive_tile_bounds{};
   // Opt in to direct child lists on the measured Metal tile profile.
   bool high_resolution_tiles{};
+  // Evaluated SH colors were trained against sRGB images.
+  bool srgb_radiance{};
 
   friend constexpr bool operator==(const GpuDrivenGaussianSettings&,
       const GpuDrivenGaussianSettings&) = default;

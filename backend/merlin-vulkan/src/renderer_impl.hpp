@@ -154,6 +154,10 @@ public:
     VkImage color{};
     VkDeviceMemory color_memory{};
     VkImageView color_view{};
+    bool srgb_layer{};
+    VkImage splats{};
+    VkDeviceMemory splats_memory{};
+    VkImageView splats_view{};
     VkImage gaussian_color{};
     VkDeviceMemory gaussian_color_memory{};
     VkImageView gaussian_color_view{};
@@ -476,6 +480,7 @@ public:
     bool gaussian_stream_ready{};
     GaussianGpuTileFrameResources gaussian_gpu_tiles;
     GaussianGpuTileRasterFrameResources gaussian_gpu_tile_raster;
+    GaussianGpuTileRasterFrameResources gaussian_composite;
   };
 
   struct SwapchainState {
@@ -945,7 +950,7 @@ public:
   FrameContext& AcquireFrame(std::uint32_t width, std::uint32_t height,
       const ShaderPaths& shaders,
       const std::vector<Aov>& cpu_readback_aovs,
-      bool gaussian_tile_raster_images, bool gaussian_float_color);
+      bool gaussian_tile_raster_images, bool gaussian_float_color, bool srgb_layer);
 
   FrameContext& FindFrame(std::uint64_t completion);
 
@@ -961,7 +966,7 @@ public:
       std::uint32_t height,
       const ShaderPaths& shaders,
       const std::vector<Aov>& cpu_readback_aovs,
-      bool gaussian_tile_raster_images, bool gaussian_float_color);
+      bool gaussian_tile_raster_images, bool gaussian_float_color, bool srgb_layer);
 
   bool GaussianFloatColorSupported();
 
@@ -973,7 +978,7 @@ public:
   void CreateTarget(std::uint32_t width, std::uint32_t height,
       const ShaderPaths& shaders,
       const std::vector<Aov>& cpu_readback_aovs,
-      bool gaussian_tile_raster_images, bool gaussian_float_color);
+      bool gaussian_tile_raster_images, bool gaussian_float_color, bool srgb_layer);
 
   void CreateRenderPass();
   bool EnsureOpaqueSceneTarget(RenderTarget& target);
@@ -1134,6 +1139,7 @@ public:
 
   // Native export, host copies, readback, and presentation all consume the
   // same RGBA8 image. Quantize the completed Gaussian composite only once.
+  void RecordGaussianComposite(VkCommandBuffer command, FrameContext& frame);
   void RecordGaussianColorConversion(VkCommandBuffer command);
 
   void RecordGpuDrivenDispatch(VkCommandBuffer command,

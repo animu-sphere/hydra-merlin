@@ -108,6 +108,7 @@ private:
     std::uint32_t height{};
     id<MTLTexture> color;
     id<MTLTexture> gaussian_color = nil;
+    id<MTLTexture> splats = nil;
     id<MTLTexture> opaque_scene_color = nil;
     id<MTLTexture> opaque_scene_depth = nil;
     id<MTLTexture> shadow_depth = nil;
@@ -323,7 +324,7 @@ private:
   std::uint64_t CompletedValue() const noexcept;
 
   void EnsureTargets(FrameContext& frame, std::uint32_t width,
-      std::uint32_t height, bool gaussian_color, FrameBuild& build);
+      std::uint32_t height, bool gaussian_color, bool srgb_layer, FrameBuild& build);
 
   bool EnsureOpaqueSceneTargets(FrameContext& frame, FrameBuild& build);
 
@@ -425,6 +426,7 @@ private:
   id<MTLRenderPipelineState> blended_pipeline_;
   id<MTLRenderPipelineState> float_blended_pipeline_;
   id<MTLRenderPipelineState> float_gpu_scene_pipeline_;
+  id<MTLComputePipelineState> gaussian_composite_pipeline_;
   id<MTLComputePipelineState> color_convert_pipeline_;
   id<MTLDepthStencilState> gaussian_depth_state_;
   id<MTLBuffer> gaussian_buffer_ = nil;

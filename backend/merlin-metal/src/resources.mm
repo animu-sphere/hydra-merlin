@@ -346,7 +346,7 @@ std::uint64_t Backend::Impl::CompletedValue() const noexcept {
 }
 
 void Backend::Impl::EnsureTargets(FrameContext& frame, std::uint32_t width,
-    std::uint32_t height, bool gaussian_color, FrameBuild& build) {
+    std::uint32_t height, bool gaussian_color, bool srgb_layer, FrameBuild& build) {
   const bool reuse = frame.width == width && frame.height == height && frame.color != nil;
   auto texture = [&](MTLPixelFormat format, MTLTextureUsage usage) {
     MTLTextureDescriptor* descriptor =
@@ -370,6 +370,8 @@ void Backend::Impl::EnsureTargets(FrameContext& frame, std::uint32_t width,
   const auto gaussian_usage = MTLTextureUsageRenderTarget |
                               MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
   if (reuse) {
+    if (srgb_layer && !frame.splats)
+      frame.splats = texture(MTLPixelFormatRGBA32Float, gaussian_usage);
     if (gaussian_color && !frame.gaussian_color)
       frame.gaussian_color = texture(MTLPixelFormatRGBA32Float, gaussian_usage);
     return;
@@ -404,9 +406,11 @@ void Backend::Impl::EnsureTargets(FrameContext& frame, std::uint32_t width,
   id<MTLBuffer> depth_readback = buffer();
   id<MTLBuffer> prim_readback = buffer();
   id<MTLBuffer> instance_readback = buffer();
+  id<MTLTexture> splats = srgb_layer ? texture(MTLPixelFormatRGBA32Float, gaussian_usage) : nil;
   frame.width = width;
   frame.height = height;
   frame.color = color;
+  frame.splats = splats;
   frame.gaussian_color = float_color;
   frame.opaque_scene_color = nil;
   frame.opaque_scene_depth = nil;

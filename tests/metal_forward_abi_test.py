@@ -139,6 +139,10 @@ data, source = load("forward.color-convert", "merlin_convert_color", "compute")
 assert data["entryPoints"][0]["threadGroupSize"] == [8, 8, 1]
 parameter(data, source, "source_color", "shaderResource", 0, "texture")
 parameter(data, source, "destination_color", "shaderResource", 1, "texture")
+data, source = load("gaussian.composite", "gaussian_composite", "compute")
+assert data["entryPoints"][0]["threadGroupSize"] == [8, 8, 1]
+parameter(data, source, "splats", "shaderResource", 0, "texture")
+parameter(data, source, "destination", "shaderResource", 1, "texture")
 load("dome.vertex", "merlin_dome_vertex", "vertex")
 data, source = load("dome.fragment", "merlin_dome_fragment", "fragment")
 parameter(data, source, "dome_environment", "shaderResource", 0, "texture")

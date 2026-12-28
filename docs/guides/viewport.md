@@ -153,6 +153,11 @@ ost renderer viewport --intent viewport-usd --profile usd -- `
   --usd C:/path/to/gaussians.usd --gaussian-gpu prefer --gaussian-raster tiled --gaussian-adaptive-bounds
 ```
 
+For splats trained on sRGB images, pass `--gaussian-srgb-radiance` or enable
+**Gaussian sRGB radiance** in usdview. See the
+[radiance convention](../design/gaussian-rendering.md#radiance-color-space)
+for mixed scenes and Hydra hosts.
+
 In usdview, the **Hydra Settings** menu has **GPU Gaussian execution**
 (`prefer` when checked), **Gaussian tile raster**, **Gaussian adaptive tile
 bounds**, and **Gaussian high-resolution tiles** checkboxes. Hydra hosts can

@@ -1201,6 +1201,7 @@ void Renderer::Impl::Destroy(bool wait_for_submissions) noexcept {
       DestroyGaussianGpuTileFrameResources(frame.gaussian_gpu_tiles);
       DestroyGaussianGpuTileRasterFrameResources(
           frame.gaussian_gpu_tile_raster);
+      DestroyGaussianGpuTileRasterFrameResources(frame.gaussian_composite);
       if (frame.image_available != VK_NULL_HANDLE) {
         vkDestroySemaphore(device_, frame.image_available, nullptr);
       }
