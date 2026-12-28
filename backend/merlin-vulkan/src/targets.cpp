@@ -58,19 +58,20 @@ void Renderer::Impl::EnsureTarget(RenderTarget& target, std::uint32_t width,
     std::uint32_t height,
     const ShaderPaths& shaders,
     const std::vector<Aov>& cpu_readback_aovs,
-    bool gaussian_tile_raster_images, bool gaussian_float_color) {
+    bool gaussian_tile_raster_images, bool gaussian_float_color, bool srgb_layer) {
   if (target.width == width && target.height == height &&
       target.shaders == shaders &&
       target.cpu_readback_aovs == cpu_readback_aovs &&
       target.gaussian_tile_raster_images == gaussian_tile_raster_images &&
-      target.gaussian_float_color == gaussian_float_color) {
+      target.gaussian_float_color == gaussian_float_color &&
+      target.srgb_layer == srgb_layer) {
     ++frame_counters_.pipeline_cache_hits;
     return;
   }
   ++frame_counters_.pipeline_cache_misses;
   DestroyTarget(target);
   CreateTarget(width, height, shaders, cpu_readback_aovs,
-      gaussian_tile_raster_images, gaussian_float_color);
+      gaussian_tile_raster_images, gaussian_float_color, srgb_layer);
 }
 
 VkImageUsageFlags Renderer::Impl::TargetImageUsage(Aov aov,
@@ -97,13 +98,14 @@ VkImageUsageFlags Renderer::Impl::TargetImageUsage(Aov aov,
 void Renderer::Impl::CreateTarget(std::uint32_t width, std::uint32_t height,
     const ShaderPaths& shaders,
     const std::vector<Aov>& cpu_readback_aovs,
-    bool gaussian_tile_raster_images, bool gaussian_float_color) {
+    bool gaussian_tile_raster_images, bool gaussian_float_color, bool srgb_layer) {
   active_target_->width = width;
   active_target_->height = height;
   active_target_->shaders = shaders;
   active_target_->cpu_readback_aovs = cpu_readback_aovs;
   active_target_->gaussian_tile_raster_images = gaussian_tile_raster_images;
   active_target_->gaussian_float_color = gaussian_float_color;
+  active_target_->srgb_layer = srgb_layer;
   try {
     active_target_->color = CreateImage(
         width, height, kColorFormat,
@@ -117,11 +119,19 @@ void Renderer::Impl::CreateTarget(std::uint32_t width, std::uint32_t height,
       active_target_->gaussian_color = CreateImage(width, height,
           kGaussianColorFormat,
           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-              (gaussian_tile_raster_images ? VK_IMAGE_USAGE_STORAGE_BIT : 0U),
+              ((gaussian_tile_raster_images || srgb_layer) ? VK_IMAGE_USAGE_STORAGE_BIT : 0U),
           active_target_->gaussian_color_memory);
       active_target_->gaussian_color_view = CreateImageView(
           active_target_->gaussian_color, kGaussianColorFormat,
           VK_IMAGE_ASPECT_COLOR_BIT);
+    }
+    if (srgb_layer) {
+      active_target_->splats = CreateImage(width, height, kGaussianColorFormat,
+          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+              VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+          active_target_->splats_memory);
+      active_target_->splats_view = CreateImageView(active_target_->splats,
+          kGaussianColorFormat, VK_IMAGE_ASPECT_COLOR_BIT);
     }
     active_target_->depth = CreateImage(
         width, height, kDepthFormat,
@@ -143,16 +153,16 @@ void Renderer::Impl::CreateTarget(std::uint32_t width, std::uint32_t height,
     active_target_->instance_id_view = CreateImageView(
         active_target_->instance_id, kIdFormat, VK_IMAGE_ASPECT_COLOR_BIT);
     CreateRenderPass();
-    const std::array<VkImageView, 4> views{
+    const std::array<VkImageView, 5> views{
         gaussian_float_color ? active_target_->gaussian_color_view
                              : active_target_->color_view,
         active_target_->depth_view,
         active_target_->prim_id_view,
-        active_target_->instance_id_view};
+        active_target_->instance_id_view, active_target_->splats_view};
     VkFramebufferCreateInfo framebuffer_info{
         VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     framebuffer_info.renderPass = active_target_->render_pass;
-    framebuffer_info.attachmentCount = static_cast<std::uint32_t>(views.size());
+    framebuffer_info.attachmentCount = srgb_layer ? 5U : 4U;
     framebuffer_info.pAttachments = views.data();
     framebuffer_info.width = width;
     framebuffer_info.height = height;
@@ -235,7 +245,8 @@ void Renderer::Impl::CreateTarget(std::uint32_t width, std::uint32_t height,
 }
 
 void Renderer::Impl::CreateRenderPass() {
-  std::array<VkAttachmentDescription, 4> attachments{};
+  const bool separate = active_target_->srgb_layer;
+  std::array<VkAttachmentDescription, 5> attachments{};
   attachments[0].format = active_target_->gaussian_float_color
                               ? kGaussianColorFormat
                               : kColorFormat;
@@ -254,10 +265,11 @@ void Renderer::Impl::CreateRenderPass() {
   attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
   attachments[1].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
   attachments[1].finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-  for (std::size_t i = 2; i < attachments.size(); ++i) {
+  for (std::size_t i = 2; i < 4; ++i) {
     attachments[i] = attachments[0];
     attachments[i].format = kIdFormat;
   }
+  attachments[4] = attachments[0];
   const std::array<VkAttachmentReference, 3> color_references{{
       {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
       {2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
@@ -272,15 +284,15 @@ void Renderer::Impl::CreateRenderPass() {
   mesh_subpass.pColorAttachments = color_references.data();
   mesh_subpass.pDepthStencilAttachment = &depth_reference;
   const VkAttachmentReference gaussian_color_reference{
-      0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+      separate ? 4U : 0U, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
   VkSubpassDescription gaussian_color_subpass{};
   gaussian_color_subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
   gaussian_color_subpass.colorAttachmentCount = 1;
   gaussian_color_subpass.pColorAttachments = &gaussian_color_reference;
   gaussian_color_subpass.pDepthStencilAttachment = &depth_reference;
-  const std::array<std::uint32_t, 2> gaussian_color_preserved{2, 3};
+  const std::array<std::uint32_t, 3> gaussian_color_preserved{2, 3, 0};
   gaussian_color_subpass.preserveAttachmentCount =
-      static_cast<std::uint32_t>(gaussian_color_preserved.size());
+      separate ? 3U : 2U;
   gaussian_color_subpass.pPreserveAttachments =
       gaussian_color_preserved.data();
   const std::array<VkAttachmentReference, 2> gaussian_id_references{{
@@ -293,9 +305,9 @@ void Renderer::Impl::CreateRenderPass() {
       static_cast<std::uint32_t>(gaussian_id_references.size());
   gaussian_id_subpass.pColorAttachments = gaussian_id_references.data();
   gaussian_id_subpass.pDepthStencilAttachment = &depth_reference;
-  const std::uint32_t gaussian_id_preserved = 0;
-  gaussian_id_subpass.preserveAttachmentCount = 1;
-  gaussian_id_subpass.pPreserveAttachments = &gaussian_id_preserved;
+  const std::array<std::uint32_t, 2> gaussian_id_preserved{0, 4};
+  gaussian_id_subpass.preserveAttachmentCount = separate ? 2U : 1U;
+  gaussian_id_subpass.pPreserveAttachments = gaussian_id_preserved.data();
   const std::array<VkSubpassDescription, 3> subpasses{
       mesh_subpass, gaussian_color_subpass, gaussian_id_subpass};
   std::array<VkSubpassDependency, 6> dependencies{};
@@ -356,7 +368,7 @@ void Renderer::Impl::CreateRenderPass() {
                                   VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
   dependencies[5].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
   VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-  info.attachmentCount = static_cast<std::uint32_t>(attachments.size());
+  info.attachmentCount = separate ? 5U : 4U;
   info.pAttachments = attachments.data();
   info.subpassCount = static_cast<std::uint32_t>(subpasses.size());
   info.pSubpasses = subpasses.data();
@@ -707,6 +719,12 @@ void Renderer::Impl::DestroyTarget(RenderTarget& target) noexcept {
   if (target.depth_memory != VK_NULL_HANDLE) {
     memory_budget_.Free(target.depth_memory);
   }
+  if (target.splats_view)
+    vkDestroyImageView(device_, target.splats_view, nullptr);
+  if (target.splats)
+    vkDestroyImage(device_, target.splats, nullptr);
+  if (target.splats_memory)
+    memory_budget_.Free(target.splats_memory);
   if (target.gaussian_color_view != VK_NULL_HANDLE) {
     vkDestroyImageView(device_, target.gaussian_color_view, nullptr);
   }

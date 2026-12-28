@@ -334,6 +334,45 @@ void CheckAdaptiveTileBounds(merlin::vulkan::Renderer& renderer,
       "adaptive culling changed the GPU sorted overflow image");
 }
 
+void CheckSrgbRadiance(merlin::vulkan::Renderer& renderer,
+    const merlin::vulkan::ShaderPaths& shaders) {
+  merlin::RenderWorld world;
+  merlin::GaussianDescriptor gaussian;
+  gaussian.label = "trained-srgb";
+  gaussian.positions = {{0.015625F, 0.015625F, 0.5F}};
+  gaussian.covariances = {{0.01F, 0.0F, 0.0F, 0.01F, 0.0F, 0.01F}};
+  gaussian.opacities = {0.8F};
+  gaussian.spherical_harmonics_coefficients = {{1.4179631F, -1.0634723F, -1.4179631F}};
+  (void)world.CreateGaussian(std::move(gaussian));
+  merlin::extraction::SceneExtractor extractor;
+  extractor.Apply(world, world.Commit());
+  merlin::vulkan::RenderRequest request;
+  request.snapshot = extractor.snapshot();
+  request.width = request.height = 64;
+  request.shaders = shaders;
+  request.clear_color = {};
+  request.products = {{merlin::Aov::Color, true}};
+  const auto check = [&](std::array<int, 4> expected) {
+    const auto frame = renderer.Resolve(renderer.Submit(request));
+    for (std::uint32_t c = 0; c < 4; ++c)
+      Require(std::abs(Channel(frame, 32, 32, c) - expected[c]) <= 1,
+          "Gaussian center differs from the expected linear AOV (#237)");
+  };
+  check({184, 41, 20, 204});
+  request.gaussian_srgb_radiance = true;
+  // Inverse sRGB of (0.72, 0.16, 0.08), rounded to UNorm8.
+  check({122, 6, 2, 204});
+  request.gpu_driven_gaussian_preparation =
+      merlin::vulkan::GpuDrivenGaussianPreparationMode::Require;
+  request.gpu_driven_gaussian_sort = merlin::vulkan::GpuDrivenGaussianSortMode::Require;
+  request.gpu_driven_gaussian_raster = merlin::vulkan::GpuDrivenGaussianRasterMode::Require;
+  check({122, 6, 2, 204});
+  request.gpu_driven_gaussian_tiles = merlin::vulkan::GpuDrivenGaussianTileMode::Require;
+  request.gpu_driven_gaussian_tile_raster =
+      merlin::vulkan::GpuDrivenGaussianTileRasterMode::Require;
+  check({122, 6, 2, 204});
+}
+
 void CheckLowOpacityTiles(merlin::vulkan::Renderer& renderer,
     const merlin::vulkan::ShaderPaths& shaders) {
   // A dense stack with weak contributions reproduces the 10M color defect
@@ -363,6 +402,7 @@ void CheckLowOpacityTiles(merlin::vulkan::Renderer& renderer,
     request.products = {{merlin::Aov::Color, true},
         {merlin::Aov::Depth, true}, {merlin::Aov::PrimId, true},
         {merlin::Aov::InstanceId, true}};
+    const auto cpu_request = request;
     const auto reference = renderer.Resolve(renderer.Submit(request));
     Require(reference.counters.gaussian_float_color_frame_count == 1,
         "CPU Gaussian reference did not use floating-point color");
@@ -409,6 +449,26 @@ void CheckLowOpacityTiles(merlin::vulkan::Renderer& renderer,
     Require(difference.max_color_channel <= 2 && difference.depth_pixels == 0 &&
                 difference.prim_id_pixels == 0 && difference.instance_id_pixels == 0,
         "low-opacity tile composite diverged from the CPU reference");
+
+    auto trained = cpu_request;
+    trained.gaussian_srgb_radiance = true;
+    const auto layer = renderer.Resolve(renderer.Submit(trained));
+    for (std::uint32_t c = 0; c < 3; ++c) {
+      const float encoded = radiance[c] * (1.0F - transmittance);
+      const float linear = std::pow((encoded + 0.055F) / 1.055F, 2.4F);
+      const auto expected = std::lround(255.0F * (linear + background[c] * transmittance));
+      Require(std::abs(Channel(layer, 32, 32, c) - expected) <= 1,
+          "overlapping Gaussians must be decoded after accumulation");
+    }
+    request.gaussian_srgb_radiance = true;
+    const auto trained_tiles = renderer.Resolve(renderer.Submit(request));
+    Require(Compare(layer, trained_tiles).max_color_channel <= 2,
+        "sRGB layer changed between sorted and tiled raster");
+    request.gaussian_tile_pair_capacity = 256;
+    const auto fallback = renderer.Resolve(renderer.Submit(request));
+    Require(fallback.counters.gaussian_gpu_tile_raster_overflow_fallback_count == 1 &&
+                Compare(layer, fallback).max_color_channel <= 1,
+        "tile overflow changed sRGB layer composition");
   }
 }
 
@@ -446,6 +506,7 @@ int main(int argc, char** argv) {
   }
 
   try {
+    CheckSrgbRadiance(*renderer, shaders);
     CheckLowOpacityTiles(*renderer, shaders);
     CheckAdaptiveTileBounds(*renderer, shaders);
     merlin::RenderWorld world;
@@ -576,6 +637,18 @@ int main(int argc, char** argv) {
                 steady.counters.gaussian_gpu_preparation_visible_count == 2,
         "static Gaussian frame lost GPU preparation evidence");
     RequireVerifiedSort(steady, "static Gaussian frame lost its GPU sort");
+
+    auto trained_request = request;
+    trained_request.gaussian_srgb_radiance = true;
+    const auto trained = renderer->Resolve(renderer->Submit(trained_request));
+    const auto delta = Compare(first, trained);
+    Require(delta.depth_pixels == 0 && delta.prim_id_pixels == 0 &&
+                delta.instance_id_pixels == 0 &&
+                Channel(trained, 32, 32, 0) < Channel(first, 32, 32, 0),
+        "sRGB setting must change only the splat color");
+    for (std::uint32_t c = 0; c < 4; ++c)
+      Require(Channel(trained, 48, 32, c) == Channel(first, 48, 32, c),
+          "sRGB setting changed uncovered mesh color");
 
     // Sorted-stream raster draws the verified GPU order indirectly. It has to
     // reproduce the CPU-sorted reference image above and upload no prepared

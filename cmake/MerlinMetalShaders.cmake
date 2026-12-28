@@ -44,6 +44,7 @@ macro(merlin_add_metal_shaders)
     "forward-gpu-scene-metal.slang|merlin_vertex_gpu_scene|vertex|forward.gpu-scene-vertex|forward-gpu-scene|gpu_scene"
     "forward-gpu-scene-metal.slang|merlin_fragment_gpu_scene|fragment|forward.gpu-scene-fragment|forward-gpu-scene|gpu_scene"
     "forward-gpu-scene-metal.slang|merlin_fragment_opaque_gpu_scene|fragment|forward.opaque-gpu-scene|forward-opaque-gpu-scene|gpu_scene+scene_refraction"
+    "gaussian-composite.slang|gaussian_composite|compute|gaussian.composite|gaussian-composite|srgb_layer+linear_background"
     "color-convert-metal.slang|merlin_convert_color|compute|forward.color-convert|color-convert|color_copy"
     "presentation-metal.slang|merlin_presentation_vertex|vertex|presentation.vertex|presentation|native_presentation"
     "presentation-metal.slang|merlin_presentation_fragment|fragment|presentation.fragment|presentation|native_presentation"

@@ -173,7 +173,9 @@ void Backend::Impl::EncodeRender(id<MTLCommandBuffer> command, FrameContext& fra
   }
   const bool has_gaussians = frame.gaussian_execution || frame.gaussian_count != 0;
   const bool sample_raster = has_gaussians && frame.gaussian_timestamps != nil;
-  if (sample_raster) {
+  const bool separate = has_gaussians && request.gpu_driven_gaussian.srgb_radiance &&
+                        !request.snapshot->gaussians.empty();
+  if (sample_raster || separate) {
     // Stage-boundary sampling requires a separate render pass on Apple GPUs.
     // Store the opaque Mesh attachments, then load them for Gaussian blend
     // and depth/ID tests. The extra pass is included in this timing.
@@ -181,9 +183,16 @@ void Backend::Impl::EncodeRender(id<MTLCommandBuffer> command, FrameContext& fra
     for (NSUInteger i = 0; i < 3; ++i)
       pass.colorAttachments[i].loadAction = MTLLoadActionLoad;
     pass.depthAttachment.loadAction = MTLLoadActionLoad;
-    pass.sampleBufferAttachments[0].sampleBuffer = frame.gaussian_timestamps;
-    pass.sampleBufferAttachments[0].startOfVertexSampleIndex = kGaussianRasterBegin;
-    pass.sampleBufferAttachments[0].endOfFragmentSampleIndex = kGaussianRasterEnd;
+    if (separate) {
+      pass.colorAttachments[0].texture = frame.splats;
+      pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+      pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+    }
+    if (sample_raster) {
+      pass.sampleBufferAttachments[0].sampleBuffer = frame.gaussian_timestamps;
+      pass.sampleBufferAttachments[0].startOfVertexSampleIndex = kGaussianRasterBegin;
+      pass.sampleBufferAttachments[0].endOfFragmentSampleIndex = kGaussianRasterEnd;
+    }
     encoder = [command renderCommandEncoderWithDescriptor:pass];
     if (!encoder)
       throw render::RendererError(render::RendererErrorCode::BackendFailure,
@@ -222,8 +231,21 @@ void Backend::Impl::EncodeRender(id<MTLCommandBuffer> command, FrameContext& fra
   [encoder endEncoding];
   if (frame.gaussian_execution && frame.gaussian_execution->tiled)
     gaussian_execution_->EncodeTileRaster(*frame.gaussian_execution, command,
-        frame.gaussian_color, frame.depth, frame.prim_id, frame.instance_id,
+        separate ? frame.splats : frame.gaussian_color, frame.depth, frame.prim_id, frame.instance_id,
         frame.gaussian_timestamps);
+  if (separate) {
+    id<MTLComputeCommandEncoder> composite = [command computeCommandEncoder];
+    if (!composite)
+      throw render::RendererError(render::RendererErrorCode::BackendFailure,
+          "composite Metal Gaussian layer", "compute encoder returned nil");
+    [composite setComputePipelineState:gaussian_composite_pipeline_];
+    [composite setTexture:frame.splats atIndex:0];
+    [composite setTexture:frame.gaussian_color atIndex:1];
+    [composite dispatchThreads:MTLSizeMake(request.width, request.height, 1)
+        threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+    [composite endEncoding];
+    pass.colorAttachments[0].texture = frame.gaussian_color;
+  }
   const auto blended_draws = render::UsesForwardSurfaceMaterials(request.mesh_display.mode)
       ? render::PrepareForwardBlendedDraws(*request.snapshot)
       : std::vector<std::size_t>{};

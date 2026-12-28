@@ -320,7 +320,7 @@ render::CompletionToken Backend::Impl::SubmitFrame(const render::RenderRequest& 
   EnsureTargets(frame, request.width, request.height,
       !request.snapshot->gaussians.empty() ||
           request.gpu_driven_gaussian.mode != render::GpuDrivenGaussianMode::Disabled,
-      build);
+      request.gpu_driven_gaussian.srgb_radiance && !request.snapshot->gaussians.empty(), build);
   if (bindless_) {
     EncodeArgumentBuffer(frame, build);
   }

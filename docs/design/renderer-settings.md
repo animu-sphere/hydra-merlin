@@ -109,6 +109,7 @@ execution policy.
 
 | Key | Values | Default | Listed |
 | --- | --- | --- | --- |
+| `merlin:gaussianSrgbRadiance` | Decode the accumulated sRGB Gaussian layer before linear composition | `false` | Yes |
 | `merlin:gpuDrivenGaussian:enabled` | bool: on unless the mode is `disabled`; turning it on selects `prefer` and keeps `require` | `false` | Yes |
 | `merlin:gpuDrivenGaussian:tiled` | bool: `tiled` or `sorted-stream` | `false` | Yes |
 | `merlin:gpuDrivenGaussian:adaptiveBounds` | bool: adaptive tile bounds when true | `false` | Yes |

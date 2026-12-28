@@ -380,7 +380,8 @@ void Renderer::Impl::UpdateGaussianGpuTileRasterDescriptors(const FrameContext& 
               VK_WHOLE_SIZE},
       }};
   const std::array<VkDescriptorImageInfo, 4> images{{
-      {VK_NULL_HANDLE, active_target_->gaussian_color_view,
+      {VK_NULL_HANDLE, active_target_->srgb_layer ? active_target_->splats_view
+                                                 : active_target_->gaussian_color_view,
           VK_IMAGE_LAYOUT_GENERAL},
       {VK_NULL_HANDLE, active_target_->prim_id_view,
           VK_IMAGE_LAYOUT_GENERAL},
@@ -715,6 +716,7 @@ void Renderer::Impl::RecordGaussianGpuTileReadback(VkCommandBuffer command,
 void Renderer::Impl::RecordGaussianGpuTileRaster(VkCommandBuffer command,
     const FrameContext& frame) {
   const auto& resources = frame.gaussian_gpu_tile_raster;
+  const auto color = active_target_->srgb_layer ? active_target_->splats : active_target_->gaussian_color;
   const auto image_barrier = [](VkImage image, VkImageAspectFlags aspect,
                                  VkImageLayout old_layout,
                                  VkImageLayout new_layout,
@@ -737,7 +739,7 @@ void Renderer::Impl::RecordGaussianGpuTileRaster(VkCommandBuffer command,
   constexpr auto kDepthReadOnly =
       VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
   const std::array to_compute{
-      image_barrier(active_target_->gaussian_color, VK_IMAGE_ASPECT_COLOR_BIT,
+      image_barrier(color, VK_IMAGE_ASPECT_COLOR_BIT,
           kTransferSource, VK_IMAGE_LAYOUT_GENERAL,
           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT),
@@ -775,7 +777,7 @@ void Renderer::Impl::RecordGaussianGpuTileRaster(VkCommandBuffer command,
       resources.constants.tile_count_y, 1);
   ++frame_counters_.gaussian_gpu_tile_raster_dispatch_count;
   const std::array to_transfer{
-      image_barrier(active_target_->gaussian_color, VK_IMAGE_ASPECT_COLOR_BIT,
+      image_barrier(color, VK_IMAGE_ASPECT_COLOR_BIT,
           VK_IMAGE_LAYOUT_GENERAL, kTransferSource,
           VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT),
       image_barrier(active_target_->prim_id, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -790,6 +792,55 @@ void Renderer::Impl::RecordGaussianGpuTileRaster(VkCommandBuffer command,
   vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
       static_cast<std::uint32_t>(to_transfer.size()), to_transfer.data());
+}
+
+// Both sorted draws (including tile overflow) and compute tiles leave the
+// same transparent layer in transfer-source layout. Resolve it before glass.
+void Renderer::Impl::RecordGaussianComposite(VkCommandBuffer command, FrameContext& frame) {
+  auto& resources = frame.gaussian_composite;
+  const auto& target = frame.target;
+  const auto& vertex = target.shaders.gaussian_vertex.empty()
+                           ? target.shaders.vertex : target.shaders.gaussian_vertex;
+  const auto pipeline = EnsureGaussianTileRasterPipeline(
+      vertex.parent_path() / "gaussian-composite.comp.spv");
+  EnsureGaussianGpuTileRasterFrameResources(resources);
+  const VkDescriptorImageInfo layer{VK_NULL_HANDLE, target.splats_view,
+      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  const VkDescriptorImageInfo color{VK_NULL_HANDLE, target.gaussian_color_view,
+      VK_IMAGE_LAYOUT_GENERAL};
+  const std::array<VkWriteDescriptorSet, 2> writes{{
+      {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, resources.descriptor_set,
+          7, 0, 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &layer, nullptr, nullptr},
+      {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, resources.descriptor_set,
+          4, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &color, nullptr, nullptr},
+  }};
+  vkUpdateDescriptorSets(device_, 2, writes.data(), 0, nullptr);
+
+  constexpr auto transfer = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  const auto barrier = [](VkImage image, VkImageLayout from, VkImageLayout to,
+                           VkAccessFlags source, VkAccessFlags destination) {
+    return VkImageMemoryBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr,
+        source, destination, from, to, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
+        image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+  };
+  const std::array before{
+      barrier(target.splats, transfer, layer.imageLayout,
+          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT),
+      barrier(target.gaussian_color, transfer, color.imageLayout,
+          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)};
+  vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT |
+          VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 2, before.data());
+  vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+  vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE,
+      gaussian_tile_raster_pipeline_layout_, 0, 1, &resources.descriptor_set, 0, nullptr);
+  vkCmdDispatch(command, (target.width + 7U) / 8U, (target.height + 7U) / 8U, 1);
+  const auto after = barrier(target.gaussian_color, color.imageLayout, transfer,
+      VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT |
+          VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+  vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+      VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+      0, 0, nullptr, 0, nullptr, 1, &after);
 }
 
 std::uint64_t Renderer::Impl::ReadGaussianGpuTileNanoseconds(

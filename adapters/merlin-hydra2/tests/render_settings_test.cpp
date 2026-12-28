@@ -145,7 +145,8 @@ int main() {
           "exposure descriptor must use the host-supported float UI type"))
     return 1;
   (void)NoDiagnostics(pending);
-  if (!Check(descriptors.size() == 7 && described_flag(enabled) &&
+  if (!Check(descriptors.size() == 8 && described_flag(enabled) &&
+                 described_flag(HdMerlinRenderSettingsTokens->gaussianSrgbRadiance) &&
                  described_flag(tiled) && described_flag(adaptive) && described_flag(high_resolution),
           "Gaussian render setting descriptors are incorrect") ||
       !Check(Policy(pending, "disabled", "sorted-stream") &&
@@ -154,6 +155,15 @@ int main() {
           "default Gaussian render settings are incorrect")) {
     return 1;
   }
+  const auto& srgb = HdMerlinRenderSettingsTokens->gaussianSrgbRadiance;
+  pending.SetRenderSetting(srgb, VtValue(true));
+  pending.SetRenderSetting(srgb, VtValue(1));
+  if (!Check(Flag(pending, srgb) &&
+                 Rejected(pending, "renderer-settings.invalid-gaussian-srgb-radiance",
+                     srgb, "keep disabled/sorted-stream/srgb-radiance"),
+          "invalid radiance setting changed the effective value"))
+    return 1;
+  pending.SetRenderSetting(srgb, VtValue(false));
   pending.SetRenderSetting(adaptive, VtValue(true));
   pending.SetRenderSetting(adaptive, VtValue(std::string("invalid")));
   if (!Check(Flag(pending, adaptive) &&

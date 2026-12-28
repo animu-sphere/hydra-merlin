@@ -61,6 +61,7 @@ if(EXISTS "${_headless}")
       gaussian-tile-ranges.comp.spv
       gaussian-tile-verify.comp.spv
       gaussian-tile-raster-select.comp.spv
+      gaussian-composite.comp.spv
       gaussian-tile-raster.comp.spv
       triangle.vert.metal triangle.frag.metal
       triangle.vert.spv.reflection.json triangle.frag.spv.reflection.json
@@ -82,6 +83,7 @@ if(EXISTS "${_headless}")
       gaussian-tile-ranges.comp.spv.reflection.json
       gaussian-tile-verify.comp.spv.reflection.json
       gaussian-tile-raster-select.comp.spv.reflection.json
+      gaussian-composite.comp.spv.reflection.json
       gaussian-tile-raster.comp.spv.reflection.json
       gaussian.vert.spv.reflection.json gaussian.frag.spv.reflection.json
       gaussian-id.vert.spv.reflection.json
@@ -158,7 +160,7 @@ if(MERLIN_EXPECTED_METAL)
       message(FATAL_ERROR "Metal install is missing ${_artifact}")
     endif()
   endforeach()
-  foreach(_kernel prepare gather sort-keys sort-histogram sort-scan_blocks sort-scan_add sort-scatter sort-verify)
+  foreach(_kernel composite prepare gather sort-keys sort-histogram sort-scan_blocks sort-scan_add sort-scatter sort-verify)
     foreach(_suffix metal metal.reflection.json)
       if(NOT EXISTS "${_metal_shader_dir}/gaussian.${_kernel}.${_suffix}")
         message(FATAL_ERROR "Metal install is missing gaussian.${_kernel}.${_suffix}")

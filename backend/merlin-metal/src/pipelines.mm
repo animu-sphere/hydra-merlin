@@ -241,6 +241,11 @@ void Backend::Impl::CreateLibraryAndPipeline() {
         error == nil ? "newRenderPipelineState returned nil" : String(error.localizedDescription),
         static_cast<std::int32_t>(error.code));
   }
+  gaussian_composite_pipeline_ = [device_ newComputePipelineStateWithFunction:
+          [gaussian_library_ newFunctionWithName:@"gaussian_composite"] error:&error];
+  if (!gaussian_composite_pipeline_)
+    throw render::RendererError(render::RendererErrorCode::BackendFailure,
+        "create Metal Gaussian composite pipeline", String(error.localizedDescription));
   color_convert_pipeline_ = [device_ newComputePipelineStateWithFunction:
           [library_ newFunctionWithName:@"merlin_convert_color"]
                                                                    error:&error];

@@ -17,6 +17,7 @@ set(_entries
   "forward-gpu-scene-metal.slang|merlin_vertex_gpu_scene|vertex|forward.gpu-scene-vertex"
   "forward-gpu-scene-metal.slang|merlin_fragment_gpu_scene|fragment|forward.gpu-scene-fragment"
   "forward-gpu-scene-metal.slang|merlin_fragment_opaque_gpu_scene|fragment|forward.opaque-gpu-scene"
+  "gaussian-composite.slang|gaussian_composite|compute|gaussian.composite"
   "color-convert-metal.slang|merlin_convert_color|compute|forward.color-convert"
   "presentation-metal.slang|merlin_presentation_vertex|vertex|presentation.vertex"
   "presentation-metal.slang|merlin_presentation_fragment|fragment|presentation.fragment"

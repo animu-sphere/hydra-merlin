@@ -1124,7 +1124,7 @@ void Renderer::Impl::RecordFrame(VkCommandBuffer command, FrameContext& frame,
   const auto& dome = request.forward_lighting.dome;
   const auto& cpu_readback_aovs = frame.cpu_readback_aovs;
   const auto display_mode = request.mesh_display.mode;
-  std::array<VkClearValue, 4> clear{};
+  std::array<VkClearValue, 5> clear{};
   clear[0].color = {
       {std::clamp(clear_color.x, 0.0F, 1.0F),
           std::clamp(clear_color.y, 0.0F, 1.0F),
@@ -1137,7 +1137,7 @@ void Renderer::Impl::RecordFrame(VkCommandBuffer command, FrameContext& frame,
   pass.renderPass = active_target_->render_pass;
   pass.framebuffer = active_target_->framebuffer;
   pass.renderArea = {{0, 0}, {active_target_->width, active_target_->height}};
-  pass.clearValueCount = static_cast<std::uint32_t>(clear.size());
+  pass.clearValueCount = active_target_->srgb_layer ? 5U : 4U;
   pass.pClearValues = clear.data();
   const VkViewport viewport{0.0F, 0.0F, static_cast<float>(active_target_->width),
       static_cast<float>(active_target_->height), 0.0F, 1.0F};
@@ -1226,6 +1226,9 @@ void Renderer::Impl::RecordFrame(VkCommandBuffer command, FrameContext& frame,
           frame.timestamp_pool, 3);
     }
   }
+
+  if (active_target_->srgb_layer)
+    RecordGaussianComposite(command, frame);
 
   if (!frame.blended_draws.empty()) {
     auto blended = pass;

@@ -161,6 +161,15 @@ int RunImages(bool gpu) {
                   steady.telemetry.gaussian_upload_bytes == 0,
           "static stream was rebuilt");
     }
+    request.gpu_driven_gaussian.srgb_radiance = true;
+    const auto trained = render();
+    for (unsigned c = 0; c < 2; ++c) {
+      const float encoded = Channel(first, 32, 32, c) / 255.0F;
+      const auto linear = std::lround(255.0F * std::pow((encoded + 0.055F) / 1.055F, 2.4F));
+      Require(std::abs(Channel(trained, 32, 32, c) - linear) <= 2,
+          "Metal did not decode the accumulated Gaussian layer");
+    }
+    request.gpu_driven_gaussian.srgb_radiance = false;
     // Changing only the host primitive ID must invalidate a cached CPU
     // stream and leave the particle index and camera outputs intact.
     request.gaussian_prim_ids.emplace(handle.value(), 0U);

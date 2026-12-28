@@ -7,6 +7,31 @@ The [Metal execution plan](metal-gaussian-execution.md) records the proposed
 Slang migration, GPU implementation order and validation gates for Metal. This
 document remains the shared pipeline contract.
 
+## Radiance color space
+
+Merlin treats the RGB result of spherical harmonic evaluation as linear by
+default. The OpenUSD coefficients alone do not identify the training color
+space. For captures trained on sRGB photographs, enable **Gaussian sRGB
+radiance** in usdview, set `merlin:gaussianSrgbRadiance` to `true` in Hydra,
+or use `--gaussian-srgb-radiance` in the viewport. Native clients set
+`gpu_driven_gaussian.srgb_radiance`. This applies to all splats in the frame,
+including CPU-sorted draws. Leave it off for linear input.
+
+With this setting, Merlin blends the evaluated colors and opacities into a
+transparent RGBA32F layer using the mesh depth test. Sorted draws, tile
+compute and overflow fallback share one resolve. For accumulated premultiplied
+RGB `C` and remaining transmittance `T`, the result is
+`inverse_sRGB(C) + T * linear_background`. Alpha remains
+`(1 - T) + T * background_alpha`. This preserves training against black and
+keeps uncovered meshes, depth and picking unchanged. It costs one additional
+16-byte-per-pixel target and a compute pass. Vulkan requires RGBA32F blending,
+sampling and storage.
+
+For example, `0.5 + 0.28209479 * DC = (0.9, 0.2, 0.1)` at opacity 0.8 over
+black gives about `(122, 6, 2)` in the linear RGBA8 AOV. With one host sRGB
+encoding, zero exposure adjustment and `merlin:toneMapping` set to `none`,
+the display is close to `(184, 41, 20)` subject to 8-bit rounding.
+
 ## Principles
 
 Gaussian rendering consumes Hydra primitives, attributes, transforms,

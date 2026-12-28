@@ -698,6 +698,7 @@ struct RenderRequest {
   // does no per-Gaussian CPU work; frames that draw the CPU-sorted stream
   // always prepare it.
   bool gaussian_cpu_reference_validation{};
+  bool gaussian_srgb_radiance{};
   render::MeshAovIdOverrides mesh_aov_ids;
   extraction::GaussianPrimIds gaussian_prim_ids;
   // Experimental. Reuse completed frame-local streams for required GPU

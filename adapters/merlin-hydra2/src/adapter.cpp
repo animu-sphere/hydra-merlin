@@ -316,6 +316,7 @@ std::string GaussianSettingsName(
          std::string(merlin::render::GaussianRasterPathName(settings.raster)) +
          (settings.adaptive_tile_bounds ? "/adaptive-bounds" : "") +
          (settings.high_resolution_tiles ? "/high-resolution-tiles" : "") +
+         (settings.srgb_radiance ? "/srgb-radiance" : "") +
          (settings.tile_pair_capacity
                  ? "/tile-pair-capacity=" + std::to_string(settings.tile_pair_capacity)
                  : "");
@@ -381,6 +382,15 @@ ReadGaussianRenderSetting(const TfToken& key, const VtValue& value,
     settings.adaptive_tile_bounds = value.UncheckedGet<bool>();
     return std::nullopt;
   }
+  if (key == HdMerlinRenderSettingsTokens->gaussianSrgbRadiance) {
+    if (!value.IsHolding<bool>()) {
+      return merlin::render::RendererSettingsValidationError{
+          "renderer-settings.invalid-gaussian-srgb-radiance",
+          "Gaussian sRGB radiance must be on or off."};
+    }
+    settings.srgb_radiance = value.UncheckedGet<bool>();
+    return std::nullopt;
+  }
   if (key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianHighResolutionTiles) {
     if (!value.IsHolding<bool>()) {
       return merlin::render::RendererSettingsValidationError{
@@ -431,13 +441,14 @@ ReadGaussianRenderSetting(const TfToken& key, const VtValue& value,
 
 // The policy names come before the flags, so a host that passes both at
 // creation has the flags refine the names.
-const std::array<TfToken, 7>& GaussianRenderSettingKeys() {
-  static const std::array<TfToken, 7> keys{
+const std::array<TfToken, 8>& GaussianRenderSettingKeys() {
+  static const std::array<TfToken, 8> keys{
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianMode,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianRaster,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianEnabled,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianTiled,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianAdaptiveBounds,
+      HdMerlinRenderSettingsTokens->gaussianSrgbRadiance,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianHighResolutionTiles,
       HdMerlinRenderSettingsTokens->gpuDrivenGaussianTilePairCapacity};
   return keys;
@@ -463,6 +474,9 @@ VtValue GaussianRenderSettingValue(const TfToken& key,
   }
   if (key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianHighResolutionTiles) {
     return VtValue(settings.high_resolution_tiles);
+  }
+  if (key == HdMerlinRenderSettingsTokens->gaussianSrgbRadiance) {
+    return VtValue(settings.srgb_radiance);
   }
   if (key == HdMerlinRenderSettingsTokens->gpuDrivenGaussianTilePairCapacity) {
     return VtValue(settings.tile_pair_capacity);
@@ -7135,6 +7149,8 @@ HdMerlinRenderDelegate::GetRenderSettingDescriptors() const {
           VtValue(false)},
       {"Gaussian adaptive tile bounds",
           HdMerlinRenderSettingsTokens->gpuDrivenGaussianAdaptiveBounds,
+          VtValue(false)},
+      {"Gaussian sRGB radiance", HdMerlinRenderSettingsTokens->gaussianSrgbRadiance,
           VtValue(false)},
       {"Gaussian high-resolution tiles",
           HdMerlinRenderSettingsTokens->gpuDrivenGaussianHighResolutionTiles,
