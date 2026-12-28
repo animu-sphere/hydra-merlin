@@ -8,6 +8,14 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+## [0.18.7] - 2026-12-28
+
+### Added
+
+- Hydra hosts can request the final world-space shading normal as the
+  `normal` AOV, alone or alongside color, without changing `merlin:debugView`
+  (#233).
+
 ## [0.18.6] - 2026-12-27
 
 ### Fixed
@@ -1636,7 +1644,8 @@ after its public API and release process are established.
 Granular pre-release progress is retained in the
 [delivery history](docs/reports/delivery-history.md).
 
-[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.6...main
+[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.7...main
+[0.18.7]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.6...v0.18.7
 [0.18.6]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.5...v0.18.6
 [0.18.5]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.4...v0.18.5
 [0.18.4]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.3...v0.18.4
