@@ -137,6 +137,7 @@ target_link_libraries(hdMerlin
   PRIVATE
     merlin-hydra2-runtime
     hd
+    hdsi
 )
 
 target_compile_features(hdMerlin PRIVATE cxx_std_20)
