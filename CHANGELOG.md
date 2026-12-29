@@ -8,6 +8,11 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Merlin Hydra plugin now converts Sphere, Cube, Cone, Cylinder, Capsule
+  and Plane prims to meshes so they appear alongside authored meshes (#239).
+
 ## [0.18.9] - 2026-12-28
 
 ### Fixed

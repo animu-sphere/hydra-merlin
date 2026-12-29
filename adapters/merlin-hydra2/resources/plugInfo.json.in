@@ -3,6 +3,12 @@
     {
       "Info": {
         "Types": {
+          "HdMerlinImplicitSurfaceSceneIndexPlugin": {
+            "bases": ["HdSceneIndexPlugin"],
+            "loadWithRenderer": "Merlin",
+            "displayName": "Merlin implicit surface meshing",
+            "priority": 0
+          },
           "HdMerlinRendererPlugin": {
             "bases": [
               "HdRendererPlugin"

@@ -6,7 +6,12 @@
 #include <pxr/imaging/hd/rendererCreateArgs.h>
 #include <pxr/imaging/hd/rendererPlugin.h>
 #include <pxr/imaging/hd/rendererPluginRegistry.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
+#include <pxr/imaging/hd/sceneIndexPlugin.h>
+#include <pxr/imaging/hd/sceneIndexPluginRegistry.h>
+#include <pxr/imaging/hd/tokens.h>
 #include <pxr/imaging/hd/version.h>
+#include <pxr/imaging/hdsi/implicitSurfaceSceneIndex.h>
 
 #include <string>
 
@@ -46,8 +51,33 @@ public:
   }
 };
 
+class HdMerlinImplicitSurfaceSceneIndexPlugin final : public HdSceneIndexPlugin {
+protected:
+  HdSceneIndexBaseRefPtr _AppendSceneIndex(
+      const HdSceneIndexBaseRefPtr& input,
+      const HdContainerDataSourceHandle& args) override {
+    return HdsiImplicitSurfaceSceneIndex::New(input, args);
+  }
+};
+
 TF_REGISTRY_FUNCTION(TfType) {
   HdRendererPluginRegistry::Define<HdMerlinRendererPlugin>();
+  HdSceneIndexPluginRegistry::Define<HdMerlinImplicitSurfaceSceneIndexPlugin>();
+}
+
+TF_REGISTRY_FUNCTION(HdSceneIndexPlugin) {
+  const auto to_mesh = HdRetainedTypedSampledDataSource<TfToken>::New(
+      HdsiImplicitSurfaceSceneIndexTokens->toMesh);
+  const auto args = HdRetainedContainerDataSource::New(
+      HdPrimTypeTokens->capsule, to_mesh,
+      HdPrimTypeTokens->cone, to_mesh,
+      HdPrimTypeTokens->cube, to_mesh,
+      HdPrimTypeTokens->cylinder, to_mesh,
+      HdPrimTypeTokens->plane, to_mesh,
+      HdPrimTypeTokens->sphere, to_mesh);
+  HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
+      "Merlin", TfToken("HdMerlinImplicitSurfaceSceneIndexPlugin"), args,
+      0, HdSceneIndexPluginRegistry::InsertionOrderAtStart);
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

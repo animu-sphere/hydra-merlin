@@ -5,6 +5,11 @@
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/rendererPluginRegistry.h>
 #include <pxr/imaging/hd/pluginRenderDelegateUniqueHandle.h>
+#include <pxr/imaging/hd/meshSchema.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
+#include <pxr/imaging/hd/retainedSceneIndex.h>
+#include <pxr/imaging/hd/sceneIndexPluginRegistry.h>
+#include <pxr/imaging/hd/tokens.h>
 
 #include <filesystem>
 #include <iostream>
@@ -24,6 +29,22 @@ int main(int argc, char** argv) {
   if (!plugin || !std::filesystem::equivalent(plugin->GetResourcePath(), argv[1])) {
     std::cerr << "hdMerlin was not discovered from the requested resource directory\n";
     return 1;
+  }
+  // Exercise loadWithRenderer before explicitly loading the delegate.
+  const auto input = HdRetainedSceneIndex::New();
+  const auto scene = HdSceneIndexPluginRegistry::GetInstance()
+                         .AppendSceneIndicesForRenderer("Merlin", input);
+  for (const auto& type : {HdPrimTypeTokens->sphere, HdPrimTypeTokens->cube,
+           HdPrimTypeTokens->cone, HdPrimTypeTokens->cylinder,
+           HdPrimTypeTokens->capsule, HdPrimTypeTokens->plane}) {
+    const auto path = SdfPath::AbsoluteRootPath().AppendChild(type);
+    input->AddPrims({{path, type, HdRetainedContainerDataSource::New()}});
+    const auto prim = scene->GetPrim(path);
+    if (prim.primType != HdPrimTypeTokens->mesh ||
+        !HdMeshSchema::GetFromParent(prim.dataSource).GetTopology()) {
+      std::cerr << "Merlin failed to mesh " << type << '\n';
+      return 1;
+    }
   }
   const TfToken plugin_id("HdMerlinRendererPlugin");
   if (!HdRendererPluginRegistry::GetInstance().IsRegisteredPlugin(plugin_id)) {
