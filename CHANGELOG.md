@@ -8,6 +8,8 @@ after its public API and release process are established.
 
 ## [Unreleased]
 
+## [0.18.10] - 2026-12-29
+
 ### Fixed
 
 - The Merlin Hydra plugin now converts Sphere, Cube, Cone, Cylinder, Capsule
@@ -1666,7 +1668,8 @@ after its public API and release process are established.
 Granular pre-release progress is retained in the
 [delivery history](docs/reports/delivery-history.md).
 
-[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.9...main
+[Unreleased]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.10...main
+[0.18.10]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.9...v0.18.10
 [0.18.9]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.8...v0.18.9
 [0.18.8]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.7...v0.18.8
 [0.18.7]: https://github.com/animu-sphere/hydra-merlin/compare/v0.18.6...v0.18.7
